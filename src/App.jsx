@@ -211,6 +211,10 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState(null);
 
   const [isDispatchingAlert, setIsDispatchingAlert] = useState(false);
+  const [demoEscalation60s, setDemoEscalation60s] = useState(true);
+  const [selectedAlertCode, setSelectedAlertCode] = useState("");
+  const [actionForm, setActionForm] = useState({ corrective_action: "", inspection_remarks: "", evidence_note: "", gps_coords: "" });
+  const [supervisorRemarks, setSupervisorRemarks] = useState("");
   const [verificationFile, setVerificationFile] = useState(null);
   const [verificationImagePreview, setVerificationImagePreview] = useState(null);
   const [verificationResult, setVerificationResult] = useState(null);
@@ -413,19 +417,25 @@ export default function App() {
   const handleSendWhatsAppAlert = async () => {
     setIsDispatchingAlert(true);
     try {
-      const res = await fetch(`${API_BASE}/api/alerts/dispatch`, {
+      const qs = demoEscalation60s ? "?demo_deadline_seconds=60" : "";
+      const res = await fetch(`${API_BASE}/api/alerts/dispatch${qs}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
         body: JSON.stringify({
           village: selectedVillage.name,
           turbidity: selectedVillage.turbidity,
           tds: selectedVillage.tds,
-          ph: selectedVillage.ph,
+          ph: selectedVillage.ph || 7.0,
           status: selectedVillage.status
         })
       });
-      if (!res.ok) throw new Error("Dispatch failed");
-      triggerToast("Alert dispatched via Twilio WhatsApp gateway.");
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || "Dispatch failed");
+      }
+      const d = await res.json();
+      setSelectedAlertCode(d.alert_code);
+      triggerToast(`Alert ${d.alert_code} dispatched (${d.delivery_mode}).`);
     } catch (e) {
       triggerToast(`Alert dispatch failed: ${e.message}`);
     } finally {
@@ -524,15 +534,18 @@ export default function App() {
             <div className="text-[11px] font-semibold text-[#64748B] uppercase tracking-wide text-center">
               Demo Role Access
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={() => setUserRole("admin")} className="py-2 px-2 rounded border border-[#DCE2E8] bg-[#F5F7FA] hover:bg-[#E2E8F0] text-xs font-semibold text-[#202B38]">
-                District Admin
+                Administrator
               </button>
-              <button type="button" onClick={() => setUserRole("village")} className="py-2 px-2 rounded border border-[#DCE2E8] bg-[#F5F7FA] hover:bg-[#E2E8F0] text-xs font-semibold text-[#202B38]">
+              <button type="button" onClick={() => setUserRole("supervisor")} className="py-2 px-2 rounded border border-[#DCE2E8] bg-[#F5F7FA] hover:bg-[#E2E8F0] text-xs font-semibold text-[#202B38]">
+                Supervisor
+              </button>
+              <button type="button" onClick={() => setUserRole("officer")} className="py-2 px-2 rounded border border-[#DCE2E8] bg-[#F5F7FA] hover:bg-[#E2E8F0] text-xs font-semibold text-[#202B38]">
                 Village Officer
               </button>
               <button type="button" onClick={() => setUserRole("citizen")} className="py-2 px-2 rounded border border-[#DCE2E8] bg-[#F5F7FA] hover:bg-[#E2E8F0] text-xs font-semibold text-[#202B38]">
-                Public Citizen
+                Citizen
               </button>
             </div>
           </div>
@@ -588,7 +601,7 @@ export default function App() {
               onClick={() => setUserRole(null)}
               className="px-3 py-1 rounded bg-white text-[#17365D] font-semibold hover:bg-slate-100"
             >
-              {userRole === "admin" ? "District Admin" : userRole === "village" ? "Village Officer" : "Citizen"} | Logout
+              {userRole === "admin" ? "Administrator" : userRole === "supervisor" ? "Supervisor" : userRole === "officer" ? "Village Officer" : "Citizen"} | Logout
             </button>
           </div>
         </div>
@@ -1067,63 +1080,157 @@ export default function App() {
         )}
 
         {currentTab === "whatsapp" && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-5 portal-card p-5 space-y-4">
-              <div className="border-b border-[#DCE2E8] pb-3">
-                <h2 className="text-base font-bold text-[#17365D]">WhatsApp Alert Preview &amp; Dispatch</h2>
-                <p className="text-xs text-[#64748B]">Closed-loop notification to Village Sarpanch / ASHA Worker</p>
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-5 portal-card p-5 space-y-4">
+                <div className="border-b border-[#DCE2E8] pb-3">
+                  <h2 className="text-base font-bold text-[#17365D]">Alert Dispatch &amp; Demo Mode</h2>
+                  <p className="text-xs text-[#64748B]">Role-enforced notification to assigned Village Water Officer</p>
+                </div>
+                <label className="flex items-center gap-2 text-xs font-semibold text-[#202B38]">
+                  <input type="checkbox" checked={demoEscalation60s} onChange={(e) => setDemoEscalation60s(e.target.checked)} />
+                  Demo Presentation Mode (60s Escalation Deadline)
+                </label>
+                <div className="p-3 rounded border border-[#DCE2E8] bg-[#F8FAFC] text-xs space-y-1">
+                  <div><b>Node:</b> {selectedVillage.name}</div>
+                  <div><b>Status:</b> {selectedVillage.status}</div>
+                  <div><b>Reply Command:</b> ACK JD-XXX</div>
+                </div>
+                <button
+                  onClick={handleSendWhatsAppAlert}
+                  disabled={isDispatchingAlert || userRole === "citizen"}
+                  className="w-full py-2.5 rounded bg-[#17365D] hover:bg-[#2563A6] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  {userRole === "citizen" ? "Dispatch Restricted (Officer/Supervisor Only)" : isDispatchingAlert ? "Sending..." : `Dispatch Alert for ${selectedVillage.id}`}
+                </button>
               </div>
-              <div className="p-4 rounded border border-[#DCE2E8] bg-[#F0FDF4] text-sm space-y-2">
-                <div className="text-xs font-bold text-[#287A48]">Outgoing Twilio WhatsApp Message</div>
-                <p className="text-xs text-[#202B38] whitespace-pre-line">
-                  {`Water Quality Alert\nLocation: ${selectedVillage.name}\nStatus: ${selectedVillage.status}\nTDS: ${selectedVillage.tds} ${selectedVillage.tdsUnit} | pH: ${selectedVillage.ph}\n\nReply ACK to acknowledge or RESOLVED when addressed.`}
-                </p>
+
+              <div className="lg:col-span-7 portal-card p-5 space-y-4">
+                <div className="border-b border-[#DCE2E8] pb-3">
+                  <h2 className="text-base font-bold text-[#17365D]">Alert Lifecycle &amp; Escalation Log</h2>
+                  <p className="text-xs text-[#64748B]">Pending → Acknowledged → In Progress → Pending Verification → Resolved (or Escalated)</p>
+                </div>
+                {recentAlerts.length === 0 ? (
+                  <p className="text-sm text-[#64748B]">No alerts recorded yet.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#DCE2E8] bg-[#F5F7FA]">
+                          <th className="p-2">Code</th>
+                          <th className="p-2">Officer</th>
+                          <th className="p-2">Mode</th>
+                          <th className="p-2">Status</th>
+                          <th className="p-2">Select</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {recentAlerts.map((a, idx) => (
+                          <tr key={a.id || idx} className="border-b border-[#DCE2E8]">
+                            <td className="p-2 font-mono font-bold">{a.alert_code || a.id}</td>
+                            <td className="p-2">{a.assigned_officer || a.village}</td>
+                            <td className="p-2">{a.delivery_mode || "twilio"}</td>
+                            <td className="p-2"><span className={`px-2 py-0.5 rounded font-semibold ${statusPillClass(a.status)}`}>{a.status}</span></td>
+                            <td className="p-2">
+                              <button onClick={() => setSelectedAlertCode(a.alert_code)} className="text-[#2563A6] font-semibold underline">
+                                Inspect
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
-              <button
-                onClick={handleSendWhatsAppAlert}
-                disabled={isDispatchingAlert}
-                className="w-full py-2.5 rounded bg-[#17365D] hover:bg-[#2563A6] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
-              >
-                {isDispatchingAlert ? "Sending..." : `Send Live Alert for ${selectedVillage.id}`}
-              </button>
             </div>
 
-            <div className="lg:col-span-7 portal-card p-5 space-y-4">
-              <div className="border-b border-[#DCE2E8] pb-3">
-                <h2 className="text-base font-bold text-[#17365D]">Closed-Loop Response &amp; Escalation Log</h2>
-                <p className="text-xs text-[#64748B]">Tracks Pending → Acknowledged (ACK) → Resolved, or Escalated to District Official</p>
-              </div>
-              {recentAlerts.length === 0 ? (
-                <p className="text-sm text-[#64748B]">No alerts recorded in MongoDB yet. Send an alert to start tracking.</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm border-collapse">
-                    <thead>
-                      <tr className="border-b border-[#DCE2E8] bg-[#F5F7FA]">
-                        <th className="p-2.5">Village</th>
-                        <th className="p-2.5">Sent At (IST)</th>
-                        <th className="p-2.5">Water Status</th>
-                        <th className="p-2.5">Action Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {recentAlerts.map((a, idx) => (
-                        <tr key={a.id || idx} className="border-b border-[#DCE2E8]">
-                          <td className="p-2.5 font-semibold">{a.village}</td>
-                          <td className="p-2.5 font-mono text-xs">{formatIST(a.sent_at)}</td>
-                          <td className="p-2.5">{a.water_status}</td>
-                          <td className="p-2.5">
-                            <span className={`px-2.5 py-0.5 rounded text-xs font-semibold ${statusPillClass(a.status)}`}>
-                              {a.status}
-                            </span>
-                          </td>
-                        </tr>
+            {(selectedAlertCode || recentAlerts[0]?.alert_code) && (() => {
+              const activeCode = selectedAlertCode || recentAlerts[0]?.alert_code;
+              const activeAlert = recentAlerts.find(a => a.alert_code === activeCode) || recentAlerts[0];
+              if (!activeAlert) return null;
+              return (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  <div className="lg:col-span-6 portal-card p-5 space-y-3">
+                    <h3 className="text-sm font-bold text-[#17365D] border-b border-[#DCE2E8] pb-2">
+                      Officer Corrective Action Report ({activeAlert.alert_code})
+                    </h3>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const res = await fetch(`${API_BASE}/api/alerts/${activeAlert.alert_code}/action`, {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+                          body: JSON.stringify(actionForm)
+                        });
+                        const d = await res.json();
+                        if (!res.ok) { triggerToast(d.detail || "Action failed"); return; }
+                        triggerToast(`Action submitted for ${activeAlert.alert_code} (Pending Verification).`);
+                      }}
+                      className="space-y-2.5 text-xs"
+                    >
+                      <input type="text" required placeholder="Corrective action taken" value={actionForm.corrective_action} onChange={(e) => setActionForm({ ...actionForm, corrective_action: e.target.value })} className="w-full p-2 border border-[#DCE2E8] rounded" />
+                      <input type="text" required placeholder="Inspection remarks" value={actionForm.inspection_remarks} onChange={(e) => setActionForm({ ...actionForm, inspection_remarks: e.target.value })} className="w-full p-2 border border-[#DCE2E8] rounded" />
+                      <input type="text" placeholder="Supporting photo / test report reference (optional)" value={actionForm.evidence_note} onChange={(e) => setActionForm({ ...actionForm, evidence_note: e.target.value })} className="w-full p-2 border border-[#DCE2E8] rounded" />
+                      <div className="flex gap-2">
+                        <input type="text" placeholder="Optional GPS coordinates" value={actionForm.gps_coords} onChange={(e) => setActionForm({ ...actionForm, gps_coords: e.target.value })} className="flex-1 p-2 border border-[#DCE2E8] rounded" />
+                        <button type="button" onClick={() => navigator.geolocation?.getCurrentPosition(p => setActionForm({ ...actionForm, gps_coords: `${p.coords.latitude.toFixed(5)}, ${p.coords.longitude.toFixed(5)}` }))} className="px-3 py-2 border border-[#DCE2E8] rounded bg-[#F5F7FA] font-semibold">
+                          Use GPS
+                        </button>
+                      </div>
+                      <button type="submit" disabled={userRole === "citizen"} className="w-full py-2 rounded bg-[#17365D] text-white font-semibold disabled:opacity-50">
+                        Submit for Verification
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="lg:col-span-6 portal-card p-5 space-y-3">
+                    <h3 className="text-sm font-bold text-[#17365D] border-b border-[#DCE2E8] pb-2">
+                      Supervisor Verification &amp; Timeline ({activeAlert.alert_code})
+                    </h3>
+                    <div className="flex gap-2">
+                      <input type="text" placeholder="Supervisor remarks" value={supervisorRemarks} onChange={(e) => setSupervisorRemarks(e.target.value)} className="flex-1 p-2 text-xs border border-[#DCE2E8] rounded" />
+                      <button
+                        onClick={async () => {
+                          const res = await fetch(`${API_BASE}/api/alerts/${activeAlert.alert_code}/verify`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+                            body: JSON.stringify({ approve: true, supervisor_remarks: supervisorRemarks })
+                          });
+                          const d = await res.json();
+                          triggerToast(res.ok ? `${activeAlert.alert_code} Resolved.` : d.detail);
+                        }}
+                        className="px-3 py-2 rounded bg-[#287A48] text-white text-xs font-semibold"
+                      >
+                        Approve Resolution
+                      </button>
+                      <button
+                        onClick={async () => {
+                          const res = await fetch(`${API_BASE}/api/alerts/${activeAlert.alert_code}/verify`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+                            body: JSON.stringify({ approve: false, supervisor_remarks: supervisorRemarks })
+                          });
+                          const d = await res.json();
+                          triggerToast(res.ok ? `${activeAlert.alert_code} returned to In Progress.` : d.detail);
+                        }}
+                        className="px-3 py-2 rounded bg-[#B7791F] text-white text-xs font-semibold"
+                      >
+                        Request Further Action
+                      </button>
+                    </div>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto text-xs border-t border-[#DCE2E8] pt-2">
+                      {(activeAlert.timeline || []).map((ev, i) => (
+                        <div key={i} className="p-2 rounded bg-[#F8FAFC] border border-[#DCE2E8]">
+                          <b>{ev.event}</b> — {ev.actor} <span className="text-[#64748B] font-mono">({formatIST(ev.timestamp)})</span>
+                          <div className="text-[#64748B]">{ev.details}</div>
+                        </div>
                       ))}
-                    </tbody>
-                  </table>
+                    </div>
+                  </div>
                 </div>
-              )}
-            </div>
+              );
+            })()}
           </div>
         )}
 

@@ -1,7 +1,10 @@
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, HTTPException, Depends, Request, Header
+from pydantic import BaseModel
+from typing import Optional
 import os
 from datetime import datetime, timezone, timedelta
 from twilio.rest import Client
+from twilio.request_validator import RequestValidator
 from schemas import AlertDispatchRequest
 from dotenv import load_dotenv
 from database import get_database, db
@@ -11,242 +14,319 @@ load_dotenv()
 
 router = APIRouter()
 
-# ----------------- Twilio Helpers -----------------
+# Authorized village officers registry (demo/prototype mapping)
+VILLAGE_OFFICERS = {
+    "VIL-001": {"name": "R. Kulkarni (Village Water Officer)", "whatsapp": os.getenv("TWILIO_WHATSAPP_TO", "whatsapp:+910000000001")},
+    "VIL-002": {"name": "S. Patil (Village Water Officer)", "whatsapp": os.getenv("TWILIO_WHATSAPP_TO", "whatsapp:+910000000002")},
+    "VIL-003": {"name": "M. Deshmukh (Village Water Officer)", "whatsapp": os.getenv("TWILIO_WHATSAPP_TO", "whatsapp:+910000000003")},
+    "VIL-004": {"name": "A. Shinde (Village Water Officer)", "whatsapp": os.getenv("TWILIO_WHATSAPP_TO", "whatsapp:+910000000004")},
+    "VIL-005": {"name": "P. Joshi (Village Water Officer)", "whatsapp": os.getenv("TWILIO_WHATSAPP_TO", "whatsapp:+910000000005")},
+}
+
+def _require_role(role: str, allowed: tuple):
+    r = (role or "citizen").lower()
+    if r not in allowed:
+        raise HTTPException(status_code=403, detail=f"Role '{r}' is not authorized for this action. Required: {allowed}")
+
 def send_twilio_whatsapp(body: str, to_number: str = None) -> str:
     account_sid = os.getenv("TWILIO_ACCOUNT_SID")
     auth_token = os.getenv("TWILIO_AUTH_TOKEN")
     from_whatsapp = os.getenv("TWILIO_WHATSAPP_FROM", "whatsapp:+14155238886")
     target = to_number or os.getenv("TWILIO_WHATSAPP_TO")
 
-    if not account_sid or not auth_token or not target:
+    if not account_sid or not auth_token or not target or account_sid == "your_account_sid":
         raise ValueError("Twilio credentials or destination WhatsApp number not configured.")
 
     if not target.startswith("whatsapp:"):
         target = f"whatsapp:{target}"
 
     client = Client(account_sid, auth_token)
-    message = client.messages.create(
-        from_=from_whatsapp,
-        body=body,
-        to=target
-    )
+    message = client.messages.create(from_=from_whatsapp, body=body, to=target)
     return message.sid
+
+class ActionReportRequest(BaseModel):
+    corrective_action: str
+    inspection_remarks: str
+    evidence_note: Optional[str] = None
+    gps_coords: Optional[str] = None
+
+class VerifyResolutionRequest(BaseModel):
+    approve: bool
+    supervisor_remarks: Optional[str] = None
 
 # ----------------- 1) Dispatch & Save Alert -----------------
 @router.post("/dispatch")
-async def dispatch_alert(request: AlertDispatchRequest, database=Depends(get_database)):
-    if request.is_visual_verification:
-        message_body = f"""⚠️ Water Quality Verification Required
+async def dispatch_alert(
+    request: AlertDispatchRequest,
+    database=Depends(get_database),
+    x_user_role: str = Header(default="supervisor"),
+    demo_deadline_seconds: Optional[int] = None,
+):
+    _require_role(x_user_role, ("officer", "supervisor", "admin"))
 
-Village: {request.village}
-Sensor Assessment: {request.status}
-Visual Verification: {request.visual_class}
+    count = await database["alerts"].count_documents({})
+    alert_code = f"JD-{count + 1:03d}"
 
-A discrepancy was detected between the sensor-based assessment and visual verification.
+    # Match officer by village prefix or default to VIL-001
+    v_key = next((k for k in VILLAGE_OFFICERS if k in request.village), "VIL-001")
+    officer = VILLAGE_OFFICERS[v_key]
 
-{request.verification_reason}"""
-    else:
-        message_body = f"""🚨 Water Quality Alert
+    deadline_sec = demo_deadline_seconds if (demo_deadline_seconds and demo_deadline_seconds > 0) else int(os.getenv("ESCALATION_MINUTES", "5")) * 60
+    now = datetime.now(timezone.utc)
+    deadline_at = now + timedelta(seconds=deadline_sec)
 
-Village: {request.village}
+    severity = "CRITICAL" if request.status in ("UNSAFE", "Exceeds reference limits") else "MODERATE"
+    reason = request.verification_reason or f"Water quality status: {request.status} (TDS={request.tds} ppm, pH={request.ph})"
+    required_action = "Inspect source, collect check sample, and submit corrective action report."
 
-Status: {request.status}
-Turbidity: {request.turbidity} NTU
-pH: {request.ph}
-TDS: {request.tds} ppm
-
-Please reply ACK to acknowledge or RESOLVED when addressed."""
+    message_body = (
+        f"JalDrishti Alert [{alert_code}]\n"
+        f"Location: {request.village}\n"
+        f"Assigned Officer: {officer['name']}\n"
+        f"Severity: {severity}\n"
+        f"Reason: {reason}\n"
+        f"Required Action: {required_action}\n"
+        f"Deadline: {deadline_at.strftime('%H:%M:%S UTC')}\n\n"
+        f"Reply 'ACK {alert_code}' to acknowledge."
+    )
 
     simulated = False
     try:
-        msg_sid = send_twilio_whatsapp(message_body)
+        msg_sid = send_twilio_whatsapp(message_body, to_number=officer["whatsapp"])
     except Exception as e:
         simulated = True
-        msg_sid = f"SIM_{int(datetime.now(timezone.utc).timestamp())}"
-        print(f"[Alert Simulation Mode] Twilio unavailable ({e}); recorded simulated alert {msg_sid}")
+        msg_sid = f"SIM_{alert_code}_{int(now.timestamp())}"
+        print(f"[Alert Simulation Mode] {e}")
 
     alert_doc = {
+        "alert_code": alert_code,
         "village": request.village,
+        "assigned_officer": officer["name"],
+        "assigned_whatsapp": officer["whatsapp"],
+        "severity": severity,
+        "anomaly_reason": reason,
+        "required_action": required_action,
         "status": "Pending",
-        "sent_at": datetime.now(timezone.utc),
+        "sent_at": now,
+        "deadline_at": deadline_at,
+        "demo_mode": bool(demo_deadline_seconds),
         "message_sid": msg_sid,
         "delivery_mode": "simulated" if simulated else "twilio_whatsapp",
         "water_status": request.status,
         "turbidity": request.turbidity,
         "ph": request.ph,
         "tds": request.tds,
-        "is_visual_verification": request.is_visual_verification,
-        "visual_class": request.visual_class,
-        "verification_reason": request.verification_reason,
-        "acknowledged_at": None,
-        "in_progress_at": None,
-        "resolved_at": None,
-        "escalated_at": None,
+        "corrective_action": None,
+        "timeline": [
+            {"event": "Alert Dispatched", "actor": x_user_role, "timestamp": now.isoformat(), "details": f"Assigned to {officer['name']} ({'simulated' if simulated else 'Twilio'})"}
+        ],
     }
 
     result = await database["alerts"].insert_one(alert_doc)
-
     return {
         "status": "success",
+        "alert_id": str(result.inserted_id),
+        "alert_code": alert_code,
         "message_sid": msg_sid,
         "delivery_mode": alert_doc["delivery_mode"],
-        "alert_id": str(result.inserted_id),
-        "action_status": "Pending"
+        "action_status": "Pending",
+        "assigned_officer": officer["name"],
     }
 
 # ----------------- 2) Twilio WhatsApp Webhook -----------------
 @router.post("/webhook")
 async def twilio_webhook(request: Request, database=Depends(get_database)):
-    # Support both url-encoded form data (Twilio standard) and JSON payloads
     body_text = ""
     sender_number = ""
-
+    msg_sid_in = ""
     content_type = request.headers.get("content-type", "")
+
     if "application/x-www-form-urlencoded" in content_type or "multipart/form-data" in content_type:
         form_data = await request.form()
+        # Validate Twilio signature if auth token is configured and signature header is present
+        sig = request.headers.get("X-Twilio-Signature")
+        auth_token = os.getenv("TWILIO_AUTH_TOKEN")
+        if sig and auth_token:
+            validator = RequestValidator(auth_token)
+            if not validator.validate(str(request.url), dict(form_data), sig):
+                raise HTTPException(status_code=403, detail="Invalid Twilio webhook signature.")
         body_text = str(form_data.get("Body", "")).strip()
         sender_number = str(form_data.get("From", "")).strip()
-    else:
-        try:
-            json_data = await request.json()
-            body_text = str(json_data.get("Body") or json_data.get("text", "")).strip()
-            sender_number = str(json_data.get("From") or json_data.get("from", "")).strip()
-        except Exception:
-            pass
-
-    # Prevent duplicate webhook processing by MessageSid
-    msg_sid_in = ""
-    if "application/x-www-form-urlencoded" in content_type or "multipart/form-data" in content_type:
         msg_sid_in = str(form_data.get("MessageSid", "")).strip()
+    else:
+        json_data = await request.json()
+        body_text = str(json_data.get("Body") or json_data.get("text", "")).strip()
+        sender_number = str(json_data.get("From") or json_data.get("from", "")).strip()
+        msg_sid_in = str(json_data.get("MessageSid", "")).strip()
+
     if msg_sid_in:
         dup = await database["alert_responses"].find_one({"message_sid": msg_sid_in})
         if dup:
             return {"status": "ignored", "message": "Duplicate webhook MessageSid."}
 
-    reply_upper = body_text.upper()
+    # Parse alert code if provided (e.g. "ACK JD-001")
+    parts = body_text.upper().split()
+    cmd = parts[0] if parts else ""
+    code = next((p for p in parts if p.startswith("JD-")), None)
+
+    query = {"alert_code": code} if code else {"status": {"$in": ["Pending", "Acknowledged", "In Progress", "Escalated"]}}
+    alert = await database["alerts"].find_one(query, sort=[("sent_at", -1)])
+    if not alert:
+        return {"status": "ignored", "message": "Matching active alert not found."}
+
+    # Verify sender authorization
+    expected_wa = alert.get("assigned_whatsapp", "")
+    if expected_wa and sender_number and sender_number != expected_wa:
+        await database["alert_responses"].insert_one({
+            "alert_id": str(alert["_id"]),
+            "alert_code": alert.get("alert_code"),
+            "sender": sender_number,
+            "body": body_text,
+            "authorized": False,
+            "received_at": datetime.now(timezone.utc),
+        })
+        raise HTTPException(status_code=403, detail="Unauthorized sender: WhatsApp number does not match assigned officer.")
+
     now = datetime.now(timezone.utc)
-
-    # Find the most recent active alert
-    active_alert = await database["alerts"].find_one(
-        {"status": {"$in": ["Pending", "Acknowledged", "In Progress", "Escalated"]}},
-        sort=[("sent_at", -1)]
-    )
-
-    if not active_alert:
-        return {"status": "ignored", "message": "No active alert to update."}
-
-    new_status = None
-    update_fields = {}
-
-    if "ACK" in reply_upper:
+    if cmd == "ACK":
         new_status = "Acknowledged"
-        update_fields["status"] = "Acknowledged"
-        update_fields["acknowledged_at"] = now
-    elif "PROGRESS" in reply_upper:
+    elif cmd in ("PROGRESS", "IN_PROGRESS"):
         new_status = "In Progress"
-        update_fields["status"] = "In Progress"
-        update_fields["in_progress_at"] = now
-    elif "RESOLVED" in reply_upper:
+    elif cmd == "RESOLVED":
+        # Prevent premature resolution via raw WhatsApp without supervisor verification
+        if alert.get("status") != "Pending Verification":
+            raise HTTPException(status_code=400, detail="Premature resolution blocked: submit corrective action and supervisor verification first.")
         new_status = "Resolved"
-        update_fields["status"] = "Resolved"
-        update_fields["resolved_at"] = now
     else:
-        return {"status": "ignored", "message": f"Unrecognized keyword: '{body_text}'. Use ACK, PROGRESS, or RESOLVED."}
+        return {"status": "ignored", "message": f"Unrecognized command '{body_text}'. Use ACK <ALERT_ID>."}
 
+    timeline_entry = {"event": f"WhatsApp {new_status}", "actor": sender_number or alert.get("assigned_officer"), "timestamp": now.isoformat(), "details": body_text}
     await database["alerts"].update_one(
-        {"_id": active_alert["_id"]},
-        {"$set": update_fields}
+        {"_id": alert["_id"]},
+        {"$set": {"status": new_status}, "$push": {"timeline": timeline_entry}}
     )
     await database["alert_responses"].insert_one({
-        "alert_id": str(active_alert["_id"]),
+        "alert_id": str(alert["_id"]),
+        "alert_code": alert.get("alert_code"),
         "message_sid": msg_sid_in or None,
         "sender": sender_number,
         "body": body_text,
+        "authorized": True,
         "new_status": new_status,
         "received_at": now,
     })
+    return {"status": "success", "alert_code": alert.get("alert_code"), "updated_status": new_status}
 
-    return {
-        "status": "success",
-        "alert_id": str(active_alert["_id"]),
-        "updated_status": new_status,
-        "received_from": sender_number
+# ----------------- 3) Officer Corrective Action Submission -----------------
+@router.post("/{alert_code}/action")
+async def submit_corrective_action(
+    alert_code: str,
+    payload: ActionReportRequest,
+    database=Depends(get_database),
+    x_user_role: str = Header(default="citizen"),
+):
+    _require_role(x_user_role, ("officer", "supervisor", "admin"))
+    alert = await database["alerts"].find_one({"alert_code": alert_code})
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert not found.")
+    if alert.get("status") == "Resolved":
+        raise HTTPException(status_code=400, detail="Alert is already resolved.")
+
+    now = datetime.now(timezone.utc)
+    action_record = {
+        **payload.model_dump(),
+        "submitted_by_role": x_user_role,
+        "submitted_at": now.isoformat(),
     }
+    timeline_entry = {
+        "event": "Corrective Action Submitted (Pending Verification)",
+        "actor": x_user_role,
+        "timestamp": now.isoformat(),
+        "details": payload.corrective_action,
+    }
+    await database["alerts"].update_one(
+        {"_id": alert["_id"]},
+        {"$set": {"status": "Pending Verification", "corrective_action": action_record}, "$push": {"timeline": timeline_entry}}
+    )
+    return {"status": "success", "alert_code": alert_code, "updated_status": "Pending Verification"}
 
-# ----------------- 3) Escalation Background Job -----------------
+# ----------------- 4) Supervisor Verification -----------------
+@router.post("/{alert_code}/verify")
+async def verify_resolution(
+    alert_code: str,
+    payload: VerifyResolutionRequest,
+    database=Depends(get_database),
+    x_user_role: str = Header(default="citizen"),
+):
+    _require_role(x_user_role, ("supervisor", "admin"))
+    alert = await database["alerts"].find_one({"alert_code": alert_code})
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert not found.")
+    if alert.get("status") != "Pending Verification":
+        raise HTTPException(status_code=400, detail="Alert must be in 'Pending Verification' before supervisor review.")
+
+    now = datetime.now(timezone.utc)
+    new_status = "Resolved" if payload.approve else "In Progress"
+    timeline_entry = {
+        "event": "Supervisor Approved Resolution" if payload.approve else "Supervisor Requested Further Action",
+        "actor": x_user_role,
+        "timestamp": now.isoformat(),
+        "details": payload.supervisor_remarks or ("Verified and closed" if payload.approve else "Re-opened for further action"),
+    }
+    await database["alerts"].update_one(
+        {"_id": alert["_id"]},
+        {"$set": {"status": new_status, "resolved_at": now if payload.approve else None}, "$push": {"timeline": timeline_entry}}
+    )
+    return {"status": "success", "alert_code": alert_code, "updated_status": new_status}
+
+# ----------------- 5) Escalation Background Job -----------------
 async def check_and_escalate_alerts():
     try:
-        minutes = int(os.getenv("ESCALATION_MINUTES", "5"))
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=minutes)
-        district_number = os.getenv("DISTRICT_OFFICIAL_NUMBER") or os.getenv("TWILIO_WHATSAPP_TO")
-
-        if not district_number:
-            return
-
-        cursor = db["alerts"].find({
-            "status": "Pending",
-            "sent_at": {"$lte": cutoff}
-        })
-
+        now = datetime.now(timezone.utc)
+        district_number = os.getenv("DISTRICT_OFFICIAL_NUMBER") or os.getenv("TWILIO_WHATSAPP_TO", "whatsapp:+910000000099")
+        cursor = db["alerts"].find({"status": "Pending", "deadline_at": {"$lte": now}})
         async for alert in cursor:
-            village = alert.get("village", "Unknown Village")
-            water_status = alert.get("water_status", "UNSAFE")
-            sent_str = alert.get("sent_at").strftime("%Y-%m-%d %H:%M:%S UTC") if alert.get("sent_at") else "N/A"
-
-            escalation_msg = f"""🚨 ESCALATION NOTICE to District Health Official
-
-Village: {village}
-Current Water Status: {water_status}
-Original Alert Sent: {sent_str}
-
-Reason: Primary Point of Contact failed to acknowledge within {minutes} minutes.
-Immediate intervention recommended."""
-
+            alert_id_str = str(alert["_id"])
+            if await db["alert_escalations"].find_one({"alert_id": alert_id_str}):
+                continue
+            code = alert.get("alert_code", alert_id_str)
+            msg = f"ESCALATION [{code}]: Unacknowledged alert at {alert.get('village')} past deadline."
             try:
-                esc_exists = await db["alert_escalations"].find_one({"alert_id": str(alert["_id"])})
-                if esc_exists:
-                    continue
-                try:
-                    esc_sid = send_twilio_whatsapp(escalation_msg, to_number=district_number)
-                    esc_mode = "twilio_whatsapp"
-                except Exception:
-                    esc_sid = f"SIM_ESC_{int(datetime.now(timezone.utc).timestamp())}"
-                    esc_mode = "simulated"
-                await db["alert_escalations"].insert_one({
-                    "alert_id": str(alert["_id"]),
-                    "village": village,
-                    "escalated_to": district_number,
-                    "message_sid": esc_sid,
-                    "delivery_mode": esc_mode,
-                    "escalated_at": datetime.now(timezone.utc),
-                })
-                await db["alerts"].update_one(
-                    {"_id": alert["_id"]},
-                    {"$set": {
-                        "status": "Escalated",
-                        "escalated_at": datetime.now(timezone.utc)
-                    }}
-                )
-                print(f"[Escalation] Alert for {village} escalated to District Official.")
-            except Exception as esc_err:
-                print(f"[Escalation Error] Failed to dispatch escalation for {village}: {esc_err}")
+                esc_sid = send_twilio_whatsapp(msg, to_number=district_number)
+                esc_mode = "twilio_whatsapp"
+            except Exception:
+                esc_sid = f"SIM_ESC_{code}_{int(now.timestamp())}"
+                esc_mode = "simulated"
+            await db["alert_escalations"].insert_one({
+                "alert_id": alert_id_str,
+                "alert_code": code,
+                "escalated_to": district_number,
+                "message_sid": esc_sid,
+                "delivery_mode": esc_mode,
+                "escalated_at": now,
+            })
+            await db["alerts"].update_one(
+                {"_id": alert["_id"]},
+                {
+                    "$set": {"status": "Escalated", "escalated_at": now},
+                    "$push": {"timeline": {"event": "Auto-Escalated", "actor": "APScheduler", "timestamp": now.isoformat(), "details": f"Escalated to {district_number} ({esc_mode})"}}
+                }
+            )
     except Exception as e:
         print(f"[Escalation Job Error]: {e}")
 
 scheduler = AsyncIOScheduler()
-scheduler.add_job(check_and_escalate_alerts, "interval", minutes=1, id="escalation_job", replace_existing=True)
+scheduler.add_job(check_and_escalate_alerts, "interval", seconds=30, id="escalation_job", replace_existing=True)
 
-# ----------------- 4) List Alert Status -----------------
+# ----------------- 6) List Alert Status -----------------
 @router.get("/status")
 async def list_alert_status(limit: int = 50, database=Depends(get_database)):
     alerts = []
     cursor = database["alerts"].find().sort("sent_at", -1).limit(limit)
     async for doc in cursor:
-        doc["id"] = str(doc["_id"])
-        del doc["_id"]
-        # Format timestamps as ISO strings
-        for field in ["sent_at", "acknowledged_at", "resolved_at", "escalated_at"]:
-            if doc.get(field):
+        doc["id"] = str(doc.pop("_id"))
+        for field in ["sent_at", "deadline_at", "resolved_at", "escalated_at"]:
+            if isinstance(doc.get(field), datetime):
                 doc[field] = doc[field].isoformat()
         alerts.append(doc)
     return alerts
