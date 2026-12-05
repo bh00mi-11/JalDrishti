@@ -1,0 +1,28 @@
+[2026-12-04] JalDrishti Research Evaluation Execution Log
+============================================================
+
+1. Anomaly Detection Evaluation (research_evaluation/scripts/run_anomaly_eval.py)
+   Status: SUCCESS (exit code 0)
+   Saved AE threshold: 1.594505 | Validation FPR at saved threshold: 0.0000
+   Validation 99th percentile threshold: 0.974349
+   Dataset: 180 sequences (30 per scenario x 6 scenarios across 5 seeds [42, 101, 202, 303, 404]), 3600 rows -> synthetic_dataset.csv
+   Results:
+     A_Rules_Only:        TP=268 TN=2220 FP=30 FN=1082 Prec=0.8993 Rec=0.1985 F1=0.3252 FPR=0.0133 EvRate=0.7867 Delay=1.127 Time=0.02208ms
+     B_Autoencoder_Only:  TP=510 TN=2250 FP=0  FN=840  Prec=1.0000 Rec=0.3778 F1=0.5484 FPR=0.0000 EvRate=0.5200 Delay=0.000 Time=0.02865ms
+     C_Combined_Rules_AE: TP=700 TN=2220 FP=30 FN=650  Prec=0.9589 Rec=0.5185 F1=0.6731 FPR=0.0133 EvRate=0.7867 Delay=1.127 Time=0.05074ms
+
+2. Federated Learning Simulation (backend/ml/federated_sim.py)
+   Status: SUCCESS (exit code 0)
+   Output: {'rounds': 3, 'node_updates_only': True, 'clusters': [['Village A (Borewell 1)', 'Village B (Hand Pump 2)', 'Village C (Well 3)'], ['Village D (School Tank)']]}
+
+3. IEEE Plot Generation (research_evaluation/scripts/generate_ieee_plots.py)
+   Status: SUCCESS (exit code 0)
+   Generated: research_evaluation/figures/fig1_anomaly_comparison.png (600 DPI) and .svg
+
+4. SHAP Explainability (research_evaluation/scripts/run_shap_and_modules.py)
+   Status: FAILED / TIMED OUT in Windows sandbox
+   Reason: `import shap` hung indefinitely in Python 3.13 sandbox environment. shap_case_results.csv and shap_summary_metrics.csv marked unavailable.
+
+5. MongoDB Inspection
+   Status: FAILED in sandbox
+   Reason: pymongo.errors.ServerSelectionTimeoutError: localhost:27017: [WinError 10013] socket access forbidden by sandbox.
