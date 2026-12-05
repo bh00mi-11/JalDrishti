@@ -1,16 +1,25 @@
 from fastapi import APIRouter, HTTPException, Depends
+from fastapi.responses import Response
 from typing import List
 from database import get_database
 from schemas import SensorReadingCreate, SensorReadingResponse
-from datetime import datetime
-import datetime as dt
+from datetime import datetime, timezone, timedelta
+import csv
+import io
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+def _ensure_utc(ts: datetime) -> datetime:
+    if ts.tzinfo is None:
+        return ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(timezone.utc)
 
 router = APIRouter()
 
 @router.post("/", response_model=SensorReadingResponse, status_code=201)
 async def create_reading(reading: SensorReadingCreate, db=Depends(get_database)):
     reading_dict = reading.dict()
-    reading_dict["timestamp"] = datetime.utcnow()
+    reading_dict["timestamp"] = datetime.now(timezone.utc)
     
     result = await db["sensor_readings"].insert_one(reading_dict)
     
@@ -28,6 +37,8 @@ async def get_readings(limit: int = 100, db=Depends(get_database)):
     cursor = db["sensor_readings"].find().sort("timestamp", -1).limit(limit)
     async for document in cursor:
         document["id"] = str(document["_id"])
+        if isinstance(document.get("timestamp"), datetime):
+            document["timestamp"] = _ensure_utc(document["timestamp"])
         readings.append(document)
     return readings
 
@@ -36,5 +47,29 @@ async def get_latest_reading(db=Depends(get_database)):
     document = await db["sensor_readings"].find_one(sort=[("timestamp", -1)])
     if document:
         document["id"] = str(document["_id"])
+        if isinstance(document.get("timestamp"), datetime):
+            document["timestamp"] = _ensure_utc(document["timestamp"])
         return document
     raise HTTPException(status_code=404, detail="No readings found")
+
+@router.get("/export")
+async def export_readings_csv(limit: int = 1000, db=Depends(get_database)):
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["id", "timestamp_utc", "timestamp_ist", "turbidity", "tds", "ph"])
+    cursor = db["sensor_readings"].find().sort("timestamp", -1).limit(limit)
+    async for doc in cursor:
+        ts = doc.get("timestamp")
+        if isinstance(ts, datetime):
+            ts_utc = _ensure_utc(ts)
+            utc_str = ts_utc.strftime("%Y-%m-%d %H:%M:%S")
+            ist_str = ts_utc.astimezone(IST).strftime("%Y-%m-%d %H:%M:%S")
+        else:
+            utc_str = str(ts or "")
+            ist_str = ""
+        writer.writerow([str(doc.get("_id", "")), utc_str, ist_str, doc.get("turbidity", ""), doc.get("tds", ""), doc.get("ph", "")])
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=sensor_readings_export.csv"},
+    )

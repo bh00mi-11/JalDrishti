@@ -3,9 +3,16 @@ from datetime import datetime
 from typing import Optional
 
 class SensorReadingBase(BaseModel):
-    turbidity: float = Field(..., description="Turbidity reading")
+    turbidity: float = Field(..., description="Turbidity reading or uncalibrated optical voltage")
     tds: float = Field(..., description="Total Dissolved Solids reading")
     ph: float = Field(..., description="pH level reading")
+    tds_unit: Optional[str] = None
+    tds_status: Optional[str] = None
+    turbidity_unit: Optional[str] = None
+    turbidity_status: Optional[str] = None
+    firmware_version: Optional[str] = None
+    raw_tds_mv: Optional[int] = None
+    raw_turbidity_adc: Optional[float] = None
 
 class SensorReadingCreate(SensorReadingBase):
     pass

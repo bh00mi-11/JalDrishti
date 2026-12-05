@@ -11,6 +11,18 @@ class WaterSampleRequest(BaseModel):
     tds: float = Field(..., description="Total Dissolved Solids in ppm")
     ph: float = Field(..., description="pH value")
     turbidity: float = Field(..., description="Turbidity in NTU")
+    tds_status: Optional[str] = None
+    turbidity_unit: Optional[str] = None
+    turbidity_status: Optional[str] = None
+    ph_is_manual_placeholder: Optional[bool] = False
+
+def _validate_model_inputs(tds_status: Optional[str], turbidity_unit: Optional[str], turbidity_status: Optional[str], ph_is_placeholder: Optional[bool]):
+    if turbidity_unit == "V_uncalibrated" or turbidity_status in ("UNCALIBRATED_OPTICAL", "ZERO_OR_OPEN_CIRCUIT"):
+        raise HTTPException(status_code=422, detail="Uncalibrated optical turbidity voltage cannot be evaluated as NTU.")
+    if tds_status in ("ZERO_FLOOR_OR_IN_AIR", "OUT_OF_RANGE"):
+        raise HTTPException(status_code=422, detail=f"Invalid TDS measurement status for model/screening: {tds_status}")
+    if ph_is_placeholder:
+        raise HTTPException(status_code=422, detail="Placeholder pH cannot be used for regulatory screening or trained models.")
 
 _model = None
 _explainer = None
@@ -29,6 +41,7 @@ def get_model_and_explainer():
 
 @router.post("/")
 async def analyze_sample(request: WaterSampleRequest):
+    _validate_model_inputs(request.tds_status, request.turbidity_unit, request.turbidity_status, request.ph_is_manual_placeholder)
     try:
         model, explainer = get_model_and_explainer()
         features = np.array([[request.tds, request.ph, request.turbidity]])
@@ -95,7 +108,10 @@ async def _compute_forecast(village_id: str, db):
     # Order readings chronologically (oldest to newest)
     readings.reverse()
 
-    tds_values = [float(r["tds"]) for r in readings if "tds" in r]
+    tds_values = [
+        float(r["tds"]) for r in readings
+        if "tds" in r and r.get("tds_status") not in ("ZERO_FLOOR_OR_IN_AIR", "OUT_OF_RANGE")
+    ]
     if len(tds_values) < 2:
         return {
             "days_to_unsafe": None,
@@ -151,8 +167,13 @@ class AnomalyRequest(BaseModel):
     ph: float = Field(..., description="pH level")
     turbidity: float = Field(..., description="Turbidity in NTU")
     village_id: Optional[str] = Field(None, description="Optional village identifier to fetch recent readings")
+    tds_status: Optional[str] = None
+    turbidity_unit: Optional[str] = None
+    turbidity_status: Optional[str] = None
+    ph_is_manual_placeholder: Optional[bool] = False
 
 async def _detect_anomaly(request: AnomalyRequest, db):
+    _validate_model_inputs(request.tds_status, request.turbidity_unit, request.turbidity_status, request.ph_is_manual_placeholder)
     # 1. Run NumPy autoencoder forward pass for novel anomalies
     mse, is_ae_anomaly, threshold = compute_reconstruction_error(request.tds, request.ph, request.turbidity)
 

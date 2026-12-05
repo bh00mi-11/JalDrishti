@@ -349,11 +349,33 @@ export default function App() {
 
     const interval = setInterval(async () => {
       let liveTurbidity = null;
+      let liveTurbidityUnit = null;
+      let liveTurbidityStatus = null;
+      let liveTdsStatus = null;
+      let liveTimestampIst = null;
       try {
         const res = await fetch("http://localhost:8000/api/readings/latest");
         if (res.ok) {
           const data = await res.json();
           liveTurbidity = data.turbidity;
+          liveTurbidityUnit = data.turbidity_unit || null;
+          liveTurbidityStatus = data.turbidity_status || null;
+          liveTdsStatus = data.tds_status || null;
+          if (data.timestamp) {
+            const rawTs = (data.timestamp.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(data.timestamp))
+              ? data.timestamp
+              : `${data.timestamp}Z`;
+            liveTimestampIst = new Date(rawTs).toLocaleString("en-IN", {
+              timeZone: "Asia/Kolkata",
+              year: "numeric",
+              month: "2-digit",
+              day: "2-digit",
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+              hour12: false,
+            }) + " IST";
+          }
         }
       } catch (err) {
         // Silently ignore if backend is down
@@ -373,14 +395,18 @@ export default function App() {
           tds: newTds, 
           ph: newPh, 
           turbidity: newTurbidity,
-          lastUpdated: "Just now" 
+          turbidityUnit: (v.id === "VIL-001" && liveTurbidityUnit) ? liveTurbidityUnit : (v.turbidityUnit || "NTU"),
+          turbidityStatus: (v.id === "VIL-001" && liveTurbidityStatus) ? liveTurbidityStatus : v.turbidityStatus,
+          tdsStatus: (v.id === "VIL-001" && liveTdsStatus) ? liveTdsStatus : v.tdsStatus,
+          lastUpdated: (liveTimestampIst && v.id === "VIL-001") ? liveTimestampIst : "Just now"
         };
       }));
 
-      // Async fetch /api/analyze for selected village (SHAP + ML Status)
+      // Async fetch /api/analyze for selected village (skip if turbidity is uncalibrated optical voltage)
       try {
         const curV = villages.find(v => v.id === selectedVillageId) || villages[0];
-        const anRes = await fetch("http://localhost:8000/api/analyze", {
+        if (curV.turbidityUnit !== "V_uncalibrated") {
+          const anRes = await fetch("http://localhost:8000/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ tds: curV.tds, ph: curV.ph, turbidity: curV.turbidity })
@@ -401,13 +427,15 @@ export default function App() {
               shap: updatedShap
             };
           }));
+          }
         }
       } catch (err) {}
 
-      // Async fetch /api/anomaly for selected village
+      // Async fetch /api/anomaly for selected village (skip if turbidity is uncalibrated optical voltage)
       try {
         const curV = villages.find(v => v.id === selectedVillageId) || villages[0];
-        const anomRes = await fetch("http://localhost:8000/api/analyze/anomaly", {
+        if (curV.turbidityUnit !== "V_uncalibrated") {
+          const anomRes = await fetch("http://localhost:8000/api/analyze/anomaly", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ tds: curV.tds, ph: curV.ph, turbidity: curV.turbidity, village_id: curV.id })
@@ -428,6 +456,7 @@ export default function App() {
               anomalyScore: normScore
             };
           }));
+          }
         }
       } catch (err) {}
 
@@ -1191,8 +1220,12 @@ export default function App() {
                       <span className="text-2xl font-extrabold text-slate-900">{selectedVillage.tds}</span>
                       <span className="text-xs text-slate-500">ppm</span>
                     </div>
-                    <div className={`text-[11px] font-bold ${selectedVillage.tds > 1000 ? 'text-rose-600' : (selectedVillage.tds > 500 ? 'text-amber-600' : 'text-emerald-600')}`}>
-                      {selectedVillage.tds > 1000 ? 'UNSAFE (> 1000 ppm)' : (selectedVillage.tds > 500 ? 'Caution (500-1000)' : 'Safe (< 500 ppm)')}
+                    <div className={`text-[11px] font-bold ${selectedVillage.tdsStatus === 'ZERO_FLOOR_OR_IN_AIR' || selectedVillage.tdsStatus === 'OUT_OF_RANGE' ? 'text-amber-600' : (selectedVillage.tds > 1000 ? 'text-rose-600' : (selectedVillage.tds > 500 ? 'text-amber-600' : 'text-emerald-600'))}`}>
+                      {selectedVillage.tdsStatus === 'ZERO_FLOOR_OR_IN_AIR'
+                        ? 'Uncertain (Zero-Input Floor / In Air)'
+                        : (selectedVillage.tdsStatus === 'OUT_OF_RANGE'
+                            ? 'Out of Sensor Range (> 1000 ppm)'
+                            : (selectedVillage.tds > 1000 ? 'UNSAFE (> 1000 ppm)' : (selectedVillage.tds > 500 ? 'Caution (500-1000)' : 'Safe (< 500 ppm)')))}
                     </div>
                     <div className="gauge-track">
                       <div className={`gauge-fill ${selectedVillage.tds > 1000 ? 'bg-rose-500' : (selectedVillage.tds > 500 ? 'bg-amber-500' : 'bg-emerald-500')}`} style={{ width: `${Math.min(100, (selectedVillage.tds / 1500) * 100)}%` }}></div>
@@ -1229,14 +1262,16 @@ export default function App() {
                   <div className="glass-panel p-4 space-y-2">
                     <div className="flex items-center justify-between text-xs text-slate-500">
                       <span className="font-bold text-slate-700">Turbidity</span>
-                      <span className="font-mono">NTU</span>
+                      <span className="font-mono">{selectedVillage.turbidityUnit === 'V_uncalibrated' ? 'V (Optical)' : 'NTU'}</span>
                     </div>
                     <div className="flex items-baseline gap-2">
                       <span className="text-2xl font-extrabold text-slate-900">{selectedVillage.turbidity}</span>
-                      <span className="text-xs text-slate-500">NTU</span>
+                      <span className="text-xs text-slate-500">{selectedVillage.turbidityUnit === 'V_uncalibrated' ? 'V (Uncalibrated)' : 'NTU'}</span>
                     </div>
-                    <div className={`text-[11px] font-bold ${selectedVillage.turbidity > 10 ? 'text-rose-600' : (selectedVillage.turbidity > 5 ? 'text-amber-600' : 'text-emerald-600')}`}>
-                      {selectedVillage.turbidity > 10 ? 'High Silt (> 10 NTU)' : (selectedVillage.turbidity > 5 ? 'Moderate (5-10 NTU)' : 'Clear (< 5 NTU)')}
+                    <div className={`text-[11px] font-bold ${selectedVillage.turbidityUnit === 'V_uncalibrated' ? 'text-slate-600' : (selectedVillage.turbidity > 10 ? 'text-rose-600' : (selectedVillage.turbidity > 5 ? 'text-amber-600' : 'text-emerald-600'))}`}>
+                      {selectedVillage.turbidityUnit === 'V_uncalibrated'
+                        ? `Uncalibrated Optical Signal (${selectedVillage.turbidityStatus || 'RAW_V'})`
+                        : (selectedVillage.turbidity > 10 ? 'High Silt (> 10 NTU)' : (selectedVillage.turbidity > 5 ? 'Moderate (5-10 NTU)' : 'Clear (< 5 NTU)'))}
                     </div>
                     <div className="gauge-track">
                       <div className={`gauge-fill ${selectedVillage.turbidity > 10 ? 'bg-rose-500' : (selectedVillage.turbidity > 5 ? 'bg-amber-500' : 'bg-emerald-500')}`} style={{ width: `${Math.min(100, (selectedVillage.turbidity / 25) * 100)}%` }}></div>
