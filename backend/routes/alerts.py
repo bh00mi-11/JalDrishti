@@ -57,18 +57,20 @@ TDS: {request.tds} ppm
 
 Please reply ACK to acknowledge or RESOLVED when addressed."""
 
+    simulated = False
     try:
         msg_sid = send_twilio_whatsapp(message_body)
     except Exception as e:
-        error_msg = str(e)
-        print(f"\n[Twilio Dispatch Error] {error_msg}\n")
-        raise HTTPException(status_code=500, detail=f"Twilio Error: {error_msg}")
+        simulated = True
+        msg_sid = f"SIM_{int(datetime.now(timezone.utc).timestamp())}"
+        print(f"[Alert Simulation Mode] Twilio unavailable ({e}); recorded simulated alert {msg_sid}")
 
     alert_doc = {
         "village": request.village,
         "status": "Pending",
         "sent_at": datetime.now(timezone.utc),
         "message_sid": msg_sid,
+        "delivery_mode": "simulated" if simulated else "twilio_whatsapp",
         "water_status": request.status,
         "turbidity": request.turbidity,
         "ph": request.ph,
@@ -77,6 +79,7 @@ Please reply ACK to acknowledge or RESOLVED when addressed."""
         "visual_class": request.visual_class,
         "verification_reason": request.verification_reason,
         "acknowledged_at": None,
+        "in_progress_at": None,
         "resolved_at": None,
         "escalated_at": None,
     }
@@ -86,6 +89,7 @@ Please reply ACK to acknowledge or RESOLVED when addressed."""
     return {
         "status": "success",
         "message_sid": msg_sid,
+        "delivery_mode": alert_doc["delivery_mode"],
         "alert_id": str(result.inserted_id),
         "action_status": "Pending"
     }
@@ -110,12 +114,21 @@ async def twilio_webhook(request: Request, database=Depends(get_database)):
         except Exception:
             pass
 
+    # Prevent duplicate webhook processing by MessageSid
+    msg_sid_in = ""
+    if "application/x-www-form-urlencoded" in content_type or "multipart/form-data" in content_type:
+        msg_sid_in = str(form_data.get("MessageSid", "")).strip()
+    if msg_sid_in:
+        dup = await database["alert_responses"].find_one({"message_sid": msg_sid_in})
+        if dup:
+            return {"status": "ignored", "message": "Duplicate webhook MessageSid."}
+
     reply_upper = body_text.upper()
     now = datetime.now(timezone.utc)
 
-    # Find the most recent active alert (Pending or Acknowledged)
+    # Find the most recent active alert
     active_alert = await database["alerts"].find_one(
-        {"status": {"$in": ["Pending", "Acknowledged", "Escalated"]}},
+        {"status": {"$in": ["Pending", "Acknowledged", "In Progress", "Escalated"]}},
         sort=[("sent_at", -1)]
     )
 
@@ -129,17 +142,29 @@ async def twilio_webhook(request: Request, database=Depends(get_database)):
         new_status = "Acknowledged"
         update_fields["status"] = "Acknowledged"
         update_fields["acknowledged_at"] = now
+    elif "PROGRESS" in reply_upper:
+        new_status = "In Progress"
+        update_fields["status"] = "In Progress"
+        update_fields["in_progress_at"] = now
     elif "RESOLVED" in reply_upper:
         new_status = "Resolved"
         update_fields["status"] = "Resolved"
         update_fields["resolved_at"] = now
     else:
-        return {"status": "ignored", "message": f"Unrecognized keyword: '{body_text}'. Use ACK or RESOLVED."}
+        return {"status": "ignored", "message": f"Unrecognized keyword: '{body_text}'. Use ACK, PROGRESS, or RESOLVED."}
 
     await database["alerts"].update_one(
         {"_id": active_alert["_id"]},
         {"$set": update_fields}
     )
+    await database["alert_responses"].insert_one({
+        "alert_id": str(active_alert["_id"]),
+        "message_sid": msg_sid_in or None,
+        "sender": sender_number,
+        "body": body_text,
+        "new_status": new_status,
+        "received_at": now,
+    })
 
     return {
         "status": "success",
@@ -178,7 +203,23 @@ Reason: Primary Point of Contact failed to acknowledge within {minutes} minutes.
 Immediate intervention recommended."""
 
             try:
-                send_twilio_whatsapp(escalation_msg, to_number=district_number)
+                esc_exists = await db["alert_escalations"].find_one({"alert_id": str(alert["_id"])})
+                if esc_exists:
+                    continue
+                try:
+                    esc_sid = send_twilio_whatsapp(escalation_msg, to_number=district_number)
+                    esc_mode = "twilio_whatsapp"
+                except Exception:
+                    esc_sid = f"SIM_ESC_{int(datetime.now(timezone.utc).timestamp())}"
+                    esc_mode = "simulated"
+                await db["alert_escalations"].insert_one({
+                    "alert_id": str(alert["_id"]),
+                    "village": village,
+                    "escalated_to": district_number,
+                    "message_sid": esc_sid,
+                    "delivery_mode": esc_mode,
+                    "escalated_at": datetime.now(timezone.utc),
+                })
                 await db["alerts"].update_one(
                     {"_id": alert["_id"]},
                     {"$set": {
