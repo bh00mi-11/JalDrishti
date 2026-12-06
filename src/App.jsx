@@ -1214,9 +1214,8 @@ export default function App() {
               </div>
             </div>
 
-            {(selectedAlertCode || recentAlerts[0]?.alert_code) && (() => {
-              const activeCode = selectedAlertCode || recentAlerts[0]?.alert_code;
-              const activeAlert = recentAlerts.find(a => a.alert_code === activeCode) || recentAlerts[0];
+            {selectedAlertCode && (() => {
+              const activeAlert = recentAlerts.find(a => a.alert_code === selectedAlertCode);
               if (!activeAlert) return null;
               const canAct = userRole !== "citizen";
               const canVerify = userRole === "supervisor" || userRole === "admin";
