@@ -1201,7 +1201,7 @@ export default function App() {
                             <td className="p-2">{a.delivery_mode || "twilio"}</td>
                             <td className="p-2"><span className={`px-2 py-0.5 rounded font-semibold ${statusPillClass(a.status)}`}>{a.status}</span></td>
                             <td className="p-2">
-                              <button onClick={() => setSelectedAlertCode(a.alert_code)} className="text-[#2563A6] font-semibold underline">
+                              <button onClick={() => setSelectedAlertCode(a.alert_code || a.id)} className="text-[#2563A6] font-semibold underline">
                                 Inspect
                               </button>
                             </td>
@@ -1215,7 +1215,7 @@ export default function App() {
             </div>
 
             {selectedAlertCode && (() => {
-              const activeAlert = recentAlerts.find(a => a.alert_code === selectedAlertCode);
+              const activeAlert = recentAlerts.find(a => (a.alert_code || a.id) === selectedAlertCode);
               if (!activeAlert) return null;
               const canAct = userRole !== "citizen";
               const canVerify = userRole === "supervisor" || userRole === "admin";
