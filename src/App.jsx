@@ -1214,14 +1214,16 @@ export default function App() {
               </div>
             </div>
 
-            {userRole !== "citizen" && (selectedAlertCode || recentAlerts[0]?.alert_code) && (() => {
+            {(selectedAlertCode || recentAlerts[0]?.alert_code) && (() => {
               const activeCode = selectedAlertCode || recentAlerts[0]?.alert_code;
               const activeAlert = recentAlerts.find(a => a.alert_code === activeCode) || recentAlerts[0];
               if (!activeAlert) return null;
+              const canAct = userRole !== "citizen";
               const canVerify = userRole === "supervisor" || userRole === "admin";
               return (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                  <div className={`${canVerify ? "lg:col-span-6" : "lg:col-span-12"} portal-card p-5 space-y-3`}>
+                  {canAct && (
+                    <div className={`${canVerify ? "lg:col-span-6" : "lg:col-span-6"} portal-card p-5 space-y-3`}>
                     <h3 className="text-sm font-bold text-[#17365D] border-b border-[#DCE2E8] pb-2">
                       Officer Corrective Action Report ({activeAlert.alert_code})
                     </h3>
@@ -1248,13 +1250,14 @@ export default function App() {
                           Use GPS
                         </button>
                       </div>
-                      <button type="submit" disabled={userRole === "citizen"} className="w-full py-2 rounded bg-[#17365D] text-white font-semibold disabled:opacity-50">
+                      <button type="submit" className="w-full py-2 rounded bg-[#17365D] text-white font-semibold">
                         Submit for Verification
                       </button>
                     </form>
                   </div>
+                  )}
 
-                  <div className={`${canVerify ? "lg:col-span-6" : "lg:col-span-12"} portal-card p-5 space-y-3`}>
+                  <div className={`${canAct ? "lg:col-span-6" : "lg:col-span-12"} portal-card p-5 space-y-3`}>
                     <h3 className="text-sm font-bold text-[#17365D] border-b border-[#DCE2E8] pb-2">
                       {canVerify ? `Supervisor Verification & Timeline (${activeAlert.alert_code})` : `Alert Timeline (${activeAlert.alert_code})`}
                     </h3>
