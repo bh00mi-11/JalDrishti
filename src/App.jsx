@@ -193,6 +193,8 @@ export default function App() {
   const [userRole, setUserRole] = useState(null);
   const [loginUsername, setLoginUsername] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
+  const [loginRole, setLoginRole] = useState("officer");
+  const [loginError, setLoginError] = useState("");
 
   const [villages, setVillages] = useState(INITIAL_VILLAGES);
   const [selectedVillageId, setSelectedVillageId] = useState("VIL-001");
@@ -498,20 +500,40 @@ export default function App() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const u = loginUsername.trim().toLowerCase();
-              if (u.includes("admin")) setUserRole("admin");
-              else if (u.includes("sarpanch") || u.includes("village")) setUserRole("village");
-              else setUserRole("citizen");
+              if (!loginUsername.trim() || !loginPassword.trim()) {
+                setLoginError("Please enter both Officer/User ID and Password, or use Demo Role Access below.");
+                return;
+              }
+              setLoginError("");
+              setUserRole(loginRole);
             }}
             className="space-y-3"
           >
+            {loginError && (
+              <div className="p-2 rounded bg-[#FEF2F2] border border-[#FECACA] text-[#B42318] text-xs font-semibold">
+                {loginError}
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-semibold text-[#202B38] mb-1">Role</label>
+              <select
+                value={loginRole}
+                onChange={(e) => setLoginRole(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-white border border-[#DCE2E8] rounded focus:outline-none focus:border-[#2563A6]"
+              >
+                <option value="citizen">Citizen</option>
+                <option value="officer">Village Water Officer</option>
+                <option value="supervisor">Supervisor</option>
+                <option value="admin">Administrator</option>
+              </select>
+            </div>
             <div>
               <label className="block text-xs font-semibold text-[#202B38] mb-1">Officer / User ID</label>
               <input
                 type="text"
                 value={loginUsername}
                 onChange={(e) => setLoginUsername(e.target.value)}
-                placeholder="Enter ID or use demo role below"
+                placeholder="e.g. officer@jaldrishti.in"
                 className="w-full px-3 py-2 text-xs bg-white border border-[#DCE2E8] rounded focus:outline-none focus:border-[#2563A6]"
               />
             </div>
