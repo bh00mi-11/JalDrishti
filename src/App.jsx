@@ -395,6 +395,24 @@ export default function App() {
             borderDash: [5, 5],
             fill: false,
             tension: 0.2
+          },
+          {
+            label: "BIS Acceptable (500 mg/L)",
+            data: Array(labels.length).fill(500),
+            borderColor: "#287A48",
+            borderWidth: 1,
+            borderDash: [3, 3],
+            pointRadius: 0,
+            fill: false
+          },
+          {
+            label: "BIS Conditional Permissible (2000 mg/L)",
+            data: Array(labels.length).fill(2000),
+            borderColor: "#B42318",
+            borderWidth: 1,
+            borderDash: [3, 3],
+            pointRadius: 0,
+            fill: false
           }
         ]
       },
@@ -1069,7 +1087,15 @@ export default function App() {
               <div className="text-xs space-y-2">
                 <div><span className="font-semibold">Classification:</span> {selectedVillage.anomalyType}</div>
                 <div><span className="font-semibold">Reconstruction Error / Score:</span> {selectedVillage.anomalyScore !== null ? selectedVillage.anomalyScore : "N/A"}</div>
-                <div><span className="font-semibold">Forecast Horizon:</span> {selectedVillage.daysToUnsafe}</div>
+                <div><span className="font-semibold">Forecast Horizon:</span> 24h / 7d (Timestamp-Aware OLS)</div>
+                <div><span className="font-semibold">Est. Crossing (500 mg/L):</span> {selectedVillage.daysToUnsafe}</div>
+                <div><span className="font-semibold">Provenance:</span> {selectedVillage.dataSource}</div>
+                <div><span className="font-semibold">Last Updated:</span> {selectedVillage.lastUpdated}</div>
+                {selectedVillage.tdsStatus === "UNCALIBRATED" && (
+                  <div className="p-2 rounded bg-[#FFFBEB] border border-[#FDE68A] text-[#B7791F]">
+                    Provisional: Uncalibrated TDS estimate; requires physical calibration.
+                  </div>
+                )}
               </div>
             </div>
           </div>

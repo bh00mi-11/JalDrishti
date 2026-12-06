@@ -1,0 +1,7 @@
+horizon,method,cases,coverage,abstention_rate,mae,rmse,cross_precision,cross_recall,cross_f1,mean_cross_err_hours,mean_latency_ms
+24h,linear_regression,90,1.0,0.0,37.184,42.579,1.0,0.4211,0.5926,2.118,0.22994
+24h,moving_average,90,1.0,0.0,56.274,63.689,0.0,0.0,0.0,N/A,0.1005
+24h,persistence,90,1.0,0.0,52.274,60.11,0.0,0.0,0.0,N/A,0.09828
+7d,linear_regression,90,1.0,0.0,38.995,43.766,0.96,0.6857,0.8,32.085,0.11374
+7d,moving_average,90,1.0,0.0,74.4,80.262,0.0,0.0,0.0,N/A,0.04918
+7d,persistence,90,1.0,0.0,56.222,63.198,0.0,0.0,0.0,N/A,0.04357

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from pathlib import Path
+from typing import Optional
 import joblib
 import numpy as np
 import shap
@@ -88,76 +89,32 @@ async def analyze_sample(request: WaterSampleRequest):
 from fastapi import Depends
 from database import get_database
 
-async def _compute_forecast(village_id: str, db):
-    # Try querying with village_id, village, or fall back to recent readings
+from ml.forecasting import prepare_series, forecast_series
+
+async def _compute_forecast(village_id: str, db, horizon_hours: float = 24.0, method: str = "linear_regression"):
+    # Strict village isolation: no fallback to other villages' readings
     query = {"$or": [{"village_id": village_id}, {"village": village_id}]}
-    cursor = db["sensor_readings"].find(query).sort("timestamp", -1).limit(14)
+    cursor = db["sensor_readings"].find(query).sort("timestamp", -1).limit(50)
     readings = []
     async for doc in cursor:
         readings.append(doc)
 
-    if not readings:
-        # Fallback to general sensor readings if village-specific field is not present
-        cursor = db["sensor_readings"].find().sort("timestamp", -1).limit(14)
-        async for doc in cursor:
-            readings.append(doc)
-
-    if not readings:
-        raise HTTPException(status_code=404, detail="No readings found for forecast")
-
-    # Order readings chronologically (oldest to newest)
-    readings.reverse()
-
-    tds_values = [
-        float(r["tds"]) for r in readings
-        if "tds" in r and r.get("tds_status") not in ("ZERO_FLOOR_OR_IN_AIR", "OUT_OF_RANGE")
-    ]
-    if len(tds_values) < 2:
-        return {
-            "days_to_unsafe": None,
-            "trend": [round(tds_values[0], 2)] * 5 if tds_values else []
-        }
-
-    # Fit linear regression: TDS vs time steps (0, 1, ..., n-1)
-    n = len(tds_values)
-    x = np.arange(n)
-    y = np.array(tds_values)
-
-    # slope (m) and intercept (c): y = mx + c
-    slope, intercept = np.polyfit(x, y, 1)
-
-    # Predict next 5 steps: n, n+1, n+2, n+3, n+4
-    future_x = np.arange(n, n + 5)
-    future_pred = slope * future_x + intercept
-    trend = [round(float(max(0, val)), 2) for val in future_pred]
-
-    # If the trend is flat or falling, return days_to_unsafe = null
-    # WHO/IS 10500 unsafe limit for TDS is 1000 ppm
-    UNSAFE_TDS_THRESHOLD = 1000.0
-
-    if slope <= 0:
-        days_to_unsafe = None
-    else:
-        current_tds = y[-1]
-        if current_tds >= UNSAFE_TDS_THRESHOLD:
-            days_to_unsafe = 0.0
-        else:
-            steps_to_unsafe = (UNSAFE_TDS_THRESHOLD - current_tds) / slope
-            days_to_unsafe = round(float(steps_to_unsafe), 2)
-
-    return {
-        "days_to_unsafe": days_to_unsafe,
-        "trend": trend
-    }
+    timestamps, values, meta = prepare_series(readings, village_id=village_id, allow_uncalibrated=True)
+    res = forecast_series(timestamps, values, horizon_hours=horizon_hours, steps=5, method=method)
+    res["village_id"] = village_id
+    res["provisional_uncalibrated"] = meta["provisional_uncalibrated"]
+    res["valid_points"] = meta["valid_count"]
+    res["excluded_invalid"] = meta["excluded_invalid"]
+    return res
 
 @router.get("/forecast/{village_id}")
-async def get_forecast(village_id: str, db=Depends(get_database)):
-    return await _compute_forecast(village_id, db)
+async def get_forecast(village_id: str, horizon_hours: float = 24.0, method: str = "linear_regression", db=Depends(get_database)):
+    return await _compute_forecast(village_id, db, horizon_hours=horizon_hours, method=method)
 
 # Support direct path /api/forecast/{village_id} as well
 @router.get("/api/forecast/{village_id}")
-async def get_forecast_api_prefix(village_id: str, db=Depends(get_database)):
-    return await _compute_forecast(village_id, db)
+async def get_forecast_api_prefix(village_id: str, horizon_hours: float = 24.0, method: str = "linear_regression", db=Depends(get_database)):
+    return await _compute_forecast(village_id, db, horizon_hours=horizon_hours, method=method)
 
 from ml.anomaly import compute_reconstruction_error
 from typing import Optional
