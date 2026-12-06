@@ -361,10 +361,41 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Chart.js for historical + forecast trends
+  // Chart.js for historical + forecast trends (or Preliminary Live Trend in physical mode)
   useEffect(() => {
     if (currentTab !== "trends" || !chartCanvasRef.current || typeof Chart === "undefined") return;
     const ctx = chartCanvasRef.current;
+
+    if (appMode === "physical" && selectedVillage.id === "VIL-001") {
+      const validLive = [...historicalReadings]
+        .filter(r => r.tds !== undefined && r.tds !== null && !["ZERO_FLOOR_OR_IN_AIR", "OUT_OF_RANGE"].includes(r.tds_status))
+        .reverse();
+      if (validLive.length === 0) return;
+      const labels = validLive.map(r => formatIST(r.timestamp).slice(12, 20));
+      const tdsData = validLive.map(r => Number(r.tds));
+      if (chartInstanceRef.current) chartInstanceRef.current.destroy();
+      chartInstanceRef.current = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [{
+            label: "Recent Live TDS (ppm)",
+            data: tdsData,
+            borderColor: "#17365D",
+            borderWidth: 2,
+            fill: false,
+            tension: 0.2
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: { y: { title: { display: true, text: "TDS (ppm)" } } }
+        }
+      });
+      return () => { if (chartInstanceRef.current) chartInstanceRef.current.destroy(); };
+    }
+
     const historyDays = selectedVillage.history.map(h => h.day);
     const forecastDays = selectedVillage.forecast.map(f => f.day);
     const labels = [...historyDays, ...forecastDays];
@@ -427,7 +458,7 @@ export default function App() {
     return () => {
       if (chartInstanceRef.current) chartInstanceRef.current.destroy();
     };
-  }, [currentTab, selectedVillage]);
+  }, [currentTab, selectedVillage, appMode, historicalReadings]);
 
   // Leaflet map for Village Monitoring with colored status markers & red cluster corridor
   useEffect(() => {
@@ -1066,6 +1097,60 @@ export default function App() {
         )}
 
         {currentTab === "trends" && (
+          appMode === "physical" && selectedVillage.id === "VIL-001" ? (() => {
+            const validLive = [...historicalReadings]
+              .filter(r => r.tds !== undefined && r.tds !== null && !["ZERO_FLOOR_OR_IN_AIR", "OUT_OF_RANGE"].includes(r.tds_status))
+              .reverse();
+            const calibratedCount = validLive.filter(r => r.tds_status === "CALIBRATED").length;
+            const latest = validLive.length > 0 ? Number(validLive[validLive.length - 1].tds) : null;
+            const prev = validLive.length > 1 ? Number(validLive[validLive.length - 2].tds) : null;
+            const delta = (latest !== null && prev !== null) ? (latest - prev) : null;
+            const ma3 = validLive.length >= 3
+              ? (validLive.slice(-3).reduce((s, r) => s + Number(r.tds), 0) / 3)
+              : null;
+            const trendLabel = delta === null ? "Insufficient Data" : Math.abs(delta) < 5 ? "Stable" : delta > 0 ? "Rising" : "Falling";
+
+            return (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-8 portal-card p-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between border-b border-[#DCE2E8] pb-2">
+                    <h2 className="text-sm font-bold text-[#17365D]">
+                      Preliminary Live Trend ({selectedVillage.name})
+                    </h2>
+                    <span className="text-xs font-semibold text-[#64748B]">
+                      Collected {calibratedCount}/14 calibrated readings needed for full 24h/7d forecast.
+                    </span>
+                  </div>
+                  {validLive.length === 0 ? (
+                    <p className="text-xs text-[#64748B]">No valid live TDS readings available yet.</p>
+                  ) : (
+                    <div className="h-72">
+                      <canvas ref={chartCanvasRef}></canvas>
+                    </div>
+                  )}
+                </div>
+
+                <div className="lg:col-span-4 portal-card p-5 space-y-3">
+                  <h2 className="text-sm font-bold text-[#17365D] border-b border-[#DCE2E8] pb-2">
+                    Preliminary Live Assessment
+                  </h2>
+                  <div className="text-xs space-y-2">
+                    <div><span className="font-semibold">Latest TDS:</span> {latest !== null ? `${latest.toFixed(2)} ppm` : "N/A"}</div>
+                    <div><span className="font-semibold">Previous TDS:</span> {prev !== null ? `${prev.toFixed(2)} ppm` : "N/A"}</div>
+                    <div><span className="font-semibold">Delta:</span> {delta !== null ? `${delta >= 0 ? "+" : ""}${delta.toFixed(2)} ppm` : "N/A"}</div>
+                    <div><span className="font-semibold">3-Reading Moving Avg:</span> {ma3 !== null ? `${ma3.toFixed(2)} ppm` : "N/A"}</div>
+                    <div><span className="font-semibold">Short-Term Trend:</span> {trendLabel}</div>
+                    <div className="pt-2 border-t border-[#DCE2E8]">
+                      <span className="font-semibold">Manual pH:</span> {selectedVillage.ph !== null ? `${Number(selectedVillage.ph).toFixed(2)} pH` : "N/A"} (Manually recorded)
+                    </div>
+                    <div>
+                      <span className="font-semibold">Turbidity:</span> {Number(selectedVillage.turbidity).toFixed(3)} V (Observational optical voltage only; not used for prediction)
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })() : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-8 portal-card p-5 space-y-3">
               <h2 className="text-sm font-bold text-[#17365D] border-b border-[#DCE2E8] pb-2">
@@ -1099,6 +1184,7 @@ export default function App() {
               </div>
             </div>
           </div>
+          )
         )}
 
         {currentTab === "vision" && (
