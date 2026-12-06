@@ -289,7 +289,14 @@ export default function App() {
             if (scrRes.ok) {
               const scrData = await scrRes.json();
               setPartialScreening(scrData);
-              setVillages(prev => prev.map(v => v.id === "VIL-001" ? { ...v, status: scrData.combined_status } : v));
+              const mappedStatus = scrData.screening_status === "Exceeds reference limits"
+                ? "UNSAFE"
+                : scrData.screening_status === "Caution"
+                ? "CAUTION"
+                : scrData.screening_status === "Within reference limits"
+                ? "SAFE"
+                : "SAFE";
+              setVillages(prev => prev.map(v => v.id === "VIL-001" ? { ...v, status: mappedStatus } : v));
             }
           } catch {}
         }
@@ -764,7 +771,9 @@ export default function App() {
                       </div>
                     )}
                     <div className="text-xs text-[#64748B]">
-                      {selectedVillage.turbidityUnit === "V_uncalibrated" ? "Optical voltage (no NTU screening)" : "BIS IS 10500 Limit: 1 NTU"}
+                      {selectedVillage.turbidityUnit !== "NTU"
+                        ? "Note: Optical channel is uncalibrated; values may vary."
+                        : "BIS IS 10500 Limit: 1 NTU"}
                     </div>
                   </div>
                 </div>
