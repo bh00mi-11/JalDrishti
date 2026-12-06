@@ -215,6 +215,8 @@ export default function App() {
   const [isDispatchingAlert, setIsDispatchingAlert] = useState(false);
   const [demoEscalation60s, setDemoEscalation60s] = useState(true);
   const [selectedAlertCode, setSelectedAlertCode] = useState("");
+  const [showAddVillage, setShowAddVillage] = useState(false);
+  const [newVillageForm, setNewVillageForm] = useState({ name: "", location: "", water_source: "Borewell", lat: "18.65", lng: "73.85", population: "1200" });
   const [actionForm, setActionForm] = useState({ corrective_action: "", inspection_remarks: "", evidence_note: "", gps_coords: "" });
   const [supervisorRemarks, setSupervisorRemarks] = useState("");
   const [verificationFile, setVerificationFile] = useState(null);
@@ -305,6 +307,29 @@ export default function App() {
       try {
         const phRes = await fetch(`${API_BASE}/api/manual-ph/`);
         if (phRes.ok) setManualPhList(await phRes.json());
+      } catch {}
+
+      try {
+        const vRes = await fetch(`${API_BASE}/api/villages/`);
+        if (vRes.ok) {
+          const dbVillages = await vRes.json();
+          if (dbVillages.length > 0) {
+            setVillages(prev => {
+              const existingIds = new Set(prev.map(v => v.id));
+              const mapped = dbVillages
+                .filter(dv => !existingIds.has(dv.id))
+                .map(dv => ({
+                  ...dv,
+                  tds: 0, ph: 7.00, turbidity: 0, tdsUnit: "ppm", tdsStatus: "AWAITING_DATA",
+                  turbidityUnit: "V (uncalibrated optical reading)", turbidityStatus: "AWAITING_DATA",
+                  phSource: "Manual (not paired with sensors)", dataSource: "Registered Village (MongoDB)",
+                  status: "SAFE", anomalyType: "Awaiting Readings", anomalyScore: null,
+                  daysToUnsafe: "Awaiting Data", shap: [], history: [], forecast: [], lastUpdated: "Registered"
+                }));
+              return mapped.length > 0 ? [...prev, ...mapped] : prev;
+            });
+          }
+        }
       } catch {}
 
       try {
@@ -662,11 +687,63 @@ export default function App() {
         {currentTab === "overview" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-4 portal-card p-5 space-y-3">
-              <h2 className="text-base font-bold text-[#17365D] border-b border-[#DCE2E8] pb-2">
-                Monitoring Locations (5)
-              </h2>
+              <div className="flex items-center justify-between border-b border-[#DCE2E8] pb-2">
+                <h2 className="text-base font-bold text-[#17365D]">
+                  Monitoring Locations ({villages.filter(v => appMode === "physical" ? (v.id === "VIL-001" || v.dataSource === "Registered Village (MongoDB)") : v.id !== "VIL-001").length})
+                </h2>
+                {userRole !== "citizen" && (
+                  <button
+                    onClick={() => setShowAddVillage(!showAddVillage)}
+                    className="px-2.5 py-1 rounded bg-[#17365D] text-white text-xs font-semibold"
+                  >
+                    {showAddVillage ? "Close" : "+ Add Village"}
+                  </button>
+                )}
+              </div>
+              {showAddVillage && userRole !== "citizen" && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const res = await fetch(`${API_BASE}/api/villages/`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+                      body: JSON.stringify({
+                        name: newVillageForm.name,
+                        location: newVillageForm.location,
+                        water_source: newVillageForm.water_source,
+                        lat: parseFloat(newVillageForm.lat),
+                        lng: parseFloat(newVillageForm.lng),
+                        population: parseInt(newVillageForm.population, 10) || 1000
+                      })
+                    });
+                    const d = await res.json();
+                    if (!res.ok) { triggerToast(d.detail || "Failed to add village"); return; }
+                    setVillages(prev => [...prev, {
+                      ...d, tds: 0, ph: 7.00, turbidity: 0, tdsUnit: "ppm", tdsStatus: "AWAITING_DATA",
+                      turbidityUnit: "V (uncalibrated optical reading)", turbidityStatus: "AWAITING_DATA",
+                      phSource: "Manual (not paired with sensors)", dataSource: "Registered Village (MongoDB)",
+                      status: "SAFE", anomalyType: "Awaiting Readings", anomalyScore: null,
+                      daysToUnsafe: "Awaiting Data", shap: [], history: [], forecast: [], lastUpdated: "Registered"
+                    }]);
+                    setNewVillageForm({ name: "", location: "", water_source: "Borewell", lat: "18.65", lng: "73.85", population: "1200" });
+                    setShowAddVillage(false);
+                    triggerToast(`Village ${d.name} (${d.id}) saved to MongoDB.`);
+                  }}
+                  className="p-3 rounded border border-[#DCE2E8] bg-[#F8FAFC] space-y-2 text-xs"
+                >
+                  <input type="text" required placeholder="Village Name (e.g. Village F - Well)" value={newVillageForm.name} onChange={(e) => setNewVillageForm({ ...newVillageForm, name: e.target.value })} className="w-full p-1.5 border border-[#DCE2E8] rounded bg-white" />
+                  <input type="text" required placeholder="Sub-district / Location" value={newVillageForm.location} onChange={(e) => setNewVillageForm({ ...newVillageForm, location: e.target.value })} className="w-full p-1.5 border border-[#DCE2E8] rounded bg-white" />
+                  <input type="text" required placeholder="Water Source" value={newVillageForm.water_source} onChange={(e) => setNewVillageForm({ ...newVillageForm, water_source: e.target.value })} className="w-full p-1.5 border border-[#DCE2E8] rounded bg-white" />
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <input type="number" step="0.0001" placeholder="Lat" value={newVillageForm.lat} onChange={(e) => setNewVillageForm({ ...newVillageForm, lat: e.target.value })} className="p-1.5 border border-[#DCE2E8] rounded bg-white" />
+                    <input type="number" step="0.0001" placeholder="Lng" value={newVillageForm.lng} onChange={(e) => setNewVillageForm({ ...newVillageForm, lng: e.target.value })} className="p-1.5 border border-[#DCE2E8] rounded bg-white" />
+                    <input type="number" placeholder="Pop." value={newVillageForm.population} onChange={(e) => setNewVillageForm({ ...newVillageForm, population: e.target.value })} className="p-1.5 border border-[#DCE2E8] rounded bg-white" />
+                  </div>
+                  <button type="submit" className="w-full py-1.5 rounded bg-[#287A48] text-white font-semibold">Save Village</button>
+                </form>
+              )}
               <div className="space-y-2.5">
-                {villages.filter(v => appMode === "physical" ? v.id === "VIL-001" : v.id !== "VIL-001").map(v => {
+                {villages.filter(v => appMode === "physical" ? (v.id === "VIL-001" || v.dataSource === "Registered Village (MongoDB)") : v.id !== "VIL-001").map(v => {
                   const dotColor = v.status === "SAFE" ? "bg-[#287A48]" : v.status === "CAUTION" ? "bg-[#B7791F]" : v.status === "UNSAFE" ? "bg-[#B42318]" : "bg-[#64748B]";
                   return (
                     <button
