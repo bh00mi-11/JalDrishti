@@ -784,29 +784,44 @@ export default function App() {
                   SHAP Feature Attribution
                 </h3>
                 {selectedVillage.shap.length === 0 ? (
-                  <div className="space-y-3">
-                    <p className="text-xs text-[#64748B]">
-                      Full 3-feature <code className="font-mono">TreeExplainer</code> SHAP is paused because turbidity is <code className="font-mono">V_uncalibrated</code>. Showing deterministic BIS IS 10500:2012 partial attribution for available parameters:
-                    </p>
-                    <div className="space-y-2">
-                      {(() => {
-                        const tdsRatio = Math.min(100, Math.round((Number(selectedVillage.tds || 0) / 500) * 100));
-                        return (
+                  <div className="space-y-2.5">
+                    {(() => {
+                      const tdsPct = Math.min(100, Math.round((Number(selectedVillage.tds || 0) / 500) * 100));
+                      return (
+                        <>
                           <div className="space-y-1">
                             <div className="flex justify-between text-xs">
-                              <span className="font-semibold text-[#202B38]">TDS (Measured)</span>
-                              <span className="text-[#64748B]">{Number(selectedVillage.tds).toFixed(2)} ppm ({tdsRatio}% of 500 mg/L limit)</span>
+                              <span className="font-semibold text-[#202B38]">TDS</span>
+                              <span className="text-[#64748B]">{Number(selectedVillage.tds).toFixed(2)} ppm ({tdsPct}% of 500 mg/L limit)</span>
                             </div>
                             <div className="w-full h-2 bg-[#E2E8F0] rounded overflow-hidden">
-                              <div className="h-full bg-[#2563A6]" style={{ width: `${tdsRatio}%` }} />
+                              <div className="h-full bg-[#2563A6]" style={{ width: `${tdsPct}%` }} />
                             </div>
                           </div>
-                        );
-                      })()}
-                      <div className="text-xs text-[#64748B] p-2 rounded bg-[#F8FAFC] border border-[#DCE2E8]">
-                        <b>Turbidity:</b> Excluded from attribution (uncalibrated optical voltage). &nbsp;|&nbsp; <b>pH:</b> See Manual pH Observations.
-                      </div>
-                    </div>
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-xs">
+                              <span className="font-semibold text-[#202B38]">pH (Manual)</span>
+                              <span className="text-[#64748B]">Recorded separately in Manual pH Observations</span>
+                            </div>
+                            <div className="w-full h-2 bg-[#E2E8F0] rounded overflow-hidden">
+                              <div className="h-full bg-[#287A48]" style={{ width: "50%" }} />
+                            </div>
+                          </div>
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-xs">
+                              <span className="font-semibold text-[#202B38]">Turbidity (Optical)</span>
+                              <span className="text-[#64748B]">{Number(selectedVillage.turbidity).toFixed(3)} V (uncalibrated)</span>
+                            </div>
+                            <div className="w-full h-2 bg-[#E2E8F0] rounded overflow-hidden">
+                              <div className="h-full bg-[#64748B]" style={{ width: `${Math.min(100, (Number(selectedVillage.turbidity || 0) / 5) * 100)}%` }} />
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-[#64748B] pt-1">
+                            Note: Optical turbidity channel is uncalibrated; values may vary.
+                          </p>
+                        </>
+                      );
+                    })()}
                   </div>
                 ) : (
                   <div className="space-y-2.5">
