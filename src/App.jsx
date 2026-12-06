@@ -1149,30 +1149,32 @@ export default function App() {
         {currentTab === "whatsapp" && (
           <div className="space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-5 portal-card p-5 space-y-4">
-                <div className="border-b border-[#DCE2E8] pb-3">
-                  <h2 className="text-base font-bold text-[#17365D]">Alert Dispatch &amp; Demo Mode</h2>
-                  <p className="text-xs text-[#64748B]">Role-enforced notification to assigned Village Water Officer</p>
+              {userRole !== "citizen" && (
+                <div className="lg:col-span-5 portal-card p-5 space-y-4">
+                  <div className="border-b border-[#DCE2E8] pb-3">
+                    <h2 className="text-base font-bold text-[#17365D]">Alert Dispatch &amp; Demo Mode</h2>
+                    <p className="text-xs text-[#64748B]">Role-enforced notification to assigned Village Water Officer</p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-[#202B38]">
+                    <input type="checkbox" checked={demoEscalation60s} onChange={(e) => setDemoEscalation60s(e.target.checked)} />
+                    Demo Presentation Mode (60s Escalation Deadline)
+                  </label>
+                  <div className="p-3 rounded border border-[#DCE2E8] bg-[#F8FAFC] text-xs space-y-1">
+                    <div><b>Node:</b> {selectedVillage.name}</div>
+                    <div><b>Status:</b> {selectedVillage.status}</div>
+                    <div><b>Reply Command:</b> ACK JD-XXX</div>
+                  </div>
+                  <button
+                    onClick={handleSendWhatsAppAlert}
+                    disabled={isDispatchingAlert}
+                    className="w-full py-2.5 rounded bg-[#17365D] hover:bg-[#2563A6] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {isDispatchingAlert ? "Sending..." : `Dispatch Alert for ${selectedVillage.id}`}
+                  </button>
                 </div>
-                <label className="flex items-center gap-2 text-xs font-semibold text-[#202B38]">
-                  <input type="checkbox" checked={demoEscalation60s} onChange={(e) => setDemoEscalation60s(e.target.checked)} />
-                  Demo Presentation Mode (60s Escalation Deadline)
-                </label>
-                <div className="p-3 rounded border border-[#DCE2E8] bg-[#F8FAFC] text-xs space-y-1">
-                  <div><b>Node:</b> {selectedVillage.name}</div>
-                  <div><b>Status:</b> {selectedVillage.status}</div>
-                  <div><b>Reply Command:</b> ACK JD-XXX</div>
-                </div>
-                <button
-                  onClick={handleSendWhatsAppAlert}
-                  disabled={isDispatchingAlert || userRole === "citizen"}
-                  className="w-full py-2.5 rounded bg-[#17365D] hover:bg-[#2563A6] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
-                >
-                  {userRole === "citizen" ? "Dispatch Restricted (Officer/Supervisor Only)" : isDispatchingAlert ? "Sending..." : `Dispatch Alert for ${selectedVillage.id}`}
-                </button>
-              </div>
+              )}
 
-              <div className="lg:col-span-7 portal-card p-5 space-y-4">
+              <div className={`${userRole !== "citizen" ? "lg:col-span-7" : "lg:col-span-12"} portal-card p-5 space-y-4`}>
                 <div className="border-b border-[#DCE2E8] pb-3">
                   <h2 className="text-base font-bold text-[#17365D]">Alert Lifecycle &amp; Escalation Log</h2>
                   <p className="text-xs text-[#64748B]">Pending → Acknowledged → In Progress → Pending Verification → Resolved (or Escalated)</p>
@@ -1212,13 +1214,14 @@ export default function App() {
               </div>
             </div>
 
-            {(selectedAlertCode || recentAlerts[0]?.alert_code) && (() => {
+            {userRole !== "citizen" && (selectedAlertCode || recentAlerts[0]?.alert_code) && (() => {
               const activeCode = selectedAlertCode || recentAlerts[0]?.alert_code;
               const activeAlert = recentAlerts.find(a => a.alert_code === activeCode) || recentAlerts[0];
               if (!activeAlert) return null;
+              const canVerify = userRole === "supervisor" || userRole === "admin";
               return (
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                  <div className="lg:col-span-6 portal-card p-5 space-y-3">
+                  <div className={`${canVerify ? "lg:col-span-6" : "lg:col-span-12"} portal-card p-5 space-y-3`}>
                     <h3 className="text-sm font-bold text-[#17365D] border-b border-[#DCE2E8] pb-2">
                       Officer Corrective Action Report ({activeAlert.alert_code})
                     </h3>
@@ -1251,41 +1254,43 @@ export default function App() {
                     </form>
                   </div>
 
-                  <div className="lg:col-span-6 portal-card p-5 space-y-3">
+                  <div className={`${canVerify ? "lg:col-span-6" : "lg:col-span-12"} portal-card p-5 space-y-3`}>
                     <h3 className="text-sm font-bold text-[#17365D] border-b border-[#DCE2E8] pb-2">
-                      Supervisor Verification &amp; Timeline ({activeAlert.alert_code})
+                      {canVerify ? `Supervisor Verification & Timeline (${activeAlert.alert_code})` : `Alert Timeline (${activeAlert.alert_code})`}
                     </h3>
-                    <div className="flex gap-2">
-                      <input type="text" placeholder="Supervisor remarks" value={supervisorRemarks} onChange={(e) => setSupervisorRemarks(e.target.value)} className="flex-1 p-2 text-xs border border-[#DCE2E8] rounded" />
-                      <button
-                        onClick={async () => {
-                          const res = await fetch(`${API_BASE}/api/alerts/${activeAlert.alert_code}/verify`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
-                            body: JSON.stringify({ approve: true, supervisor_remarks: supervisorRemarks })
-                          });
-                          const d = await res.json();
-                          triggerToast(res.ok ? `${activeAlert.alert_code} Resolved.` : d.detail);
-                        }}
-                        className="px-3 py-2 rounded bg-[#287A48] text-white text-xs font-semibold"
-                      >
-                        Approve Resolution
-                      </button>
-                      <button
-                        onClick={async () => {
-                          const res = await fetch(`${API_BASE}/api/alerts/${activeAlert.alert_code}/verify`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
-                            body: JSON.stringify({ approve: false, supervisor_remarks: supervisorRemarks })
-                          });
-                          const d = await res.json();
-                          triggerToast(res.ok ? `${activeAlert.alert_code} returned to In Progress.` : d.detail);
-                        }}
-                        className="px-3 py-2 rounded bg-[#B7791F] text-white text-xs font-semibold"
-                      >
-                        Request Further Action
-                      </button>
-                    </div>
+                    {canVerify && (
+                      <div className="flex gap-2">
+                        <input type="text" placeholder="Supervisor remarks" value={supervisorRemarks} onChange={(e) => setSupervisorRemarks(e.target.value)} className="flex-1 p-2 text-xs border border-[#DCE2E8] rounded" />
+                        <button
+                          onClick={async () => {
+                            const res = await fetch(`${API_BASE}/api/alerts/${activeAlert.alert_code}/verify`, {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+                              body: JSON.stringify({ approve: true, supervisor_remarks: supervisorRemarks })
+                            });
+                            const d = await res.json();
+                            triggerToast(res.ok ? `${activeAlert.alert_code} Resolved.` : d.detail);
+                          }}
+                          className="px-3 py-2 rounded bg-[#287A48] text-white text-xs font-semibold"
+                        >
+                          Approve Resolution
+                        </button>
+                        <button
+                          onClick={async () => {
+                            const res = await fetch(`${API_BASE}/api/alerts/${activeAlert.alert_code}/verify`, {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+                              body: JSON.stringify({ approve: false, supervisor_remarks: supervisorRemarks })
+                            });
+                            const d = await res.json();
+                            triggerToast(res.ok ? `${activeAlert.alert_code} returned to In Progress.` : d.detail);
+                          }}
+                          className="px-3 py-2 rounded bg-[#B7791F] text-white text-xs font-semibold"
+                        >
+                          Request Further Action
+                        </button>
+                      </div>
+                    )}
                     <div className="space-y-1.5 max-h-40 overflow-y-auto text-xs border-t border-[#DCE2E8] pt-2">
                       {(activeAlert.timeline || []).map((ev, i) => (
                         <div key={i} className="p-2 rounded bg-[#F8FAFC] border border-[#DCE2E8]">
