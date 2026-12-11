@@ -9,6 +9,7 @@ from twilio.request_validator import RequestValidator
 from schemas import AlertDispatchRequest
 from dotenv import load_dotenv
 from database import get_database, db
+from auth import get_current_user, require_roles
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 load_dotenv()
@@ -57,15 +58,24 @@ class VerifyResolutionRequest(BaseModel):
 
 _alert_dispatch_lock = asyncio.Lock()
 
+def _check_village_access(user: dict, village_str: str):
+    if user["role"] == "admin":
+        return
+    assigned = user.get("assigned_villages", [])
+    if "*" in assigned:
+        return
+    if not any(v in village_str for v in assigned):
+        raise HTTPException(status_code=403, detail=f"User '{user['username']}' is not assigned to village '{village_str}'.")
+
 # ----------------- 1) Dispatch & Save Alert -----------------
 @router.post("/dispatch")
 async def dispatch_alert(
     request: AlertDispatchRequest,
     database=Depends(get_database),
-    x_user_role: str = Header(default="supervisor"),
+    user: dict = Depends(require_roles("officer", "supervisor", "admin")),
     demo_deadline_seconds: Optional[int] = None,
 ):
-    _require_role(x_user_role, ("officer", "supervisor", "admin"))
+    _check_village_access(user, request.village)
 
     count = await database["alerts"].count_documents({})
     alert_code = f"JD-{count + 1:03d}"
@@ -135,7 +145,7 @@ async def dispatch_alert(
         "tds": request.tds,
         "corrective_action": None,
         "timeline": [
-            {"event": "Alert Dispatched", "actor": x_user_role, "timestamp": now.isoformat(), "details": f"Assigned to {officer['name']} ({'simulated' if simulated else 'Twilio'})"}
+            {"event": "Alert Dispatched", "actor": user["username"], "timestamp": now.isoformat(), "details": f"Assigned to {officer['name']} ({'simulated' if simulated else 'Twilio'})"}
         ],
     }
 
@@ -240,24 +250,25 @@ async def submit_corrective_action(
     alert_code: str,
     payload: ActionReportRequest,
     database=Depends(get_database),
-    x_user_role: str = Header(default="citizen"),
+    user: dict = Depends(require_roles("officer", "supervisor", "admin")),
 ):
-    _require_role(x_user_role, ("officer", "supervisor", "admin"))
     alert = await database["alerts"].find_one({"alert_code": alert_code})
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found.")
+    _check_village_access(user, alert.get("village", ""))
     if alert.get("status") == "Resolved":
         raise HTTPException(status_code=400, detail="Alert is already resolved.")
 
     now = datetime.now(timezone.utc)
     action_record = {
         **payload.model_dump(),
-        "submitted_by_role": x_user_role,
+        "submitted_by": user["username"],
+        "submitted_by_role": user["role"],
         "submitted_at": now.isoformat(),
     }
     timeline_entry = {
         "event": "Corrective Action Submitted (Pending Verification)",
-        "actor": x_user_role,
+        "actor": user["username"],
         "timestamp": now.isoformat(),
         "details": payload.corrective_action,
     }
@@ -273,20 +284,22 @@ async def verify_resolution(
     alert_code: str,
     payload: VerifyResolutionRequest,
     database=Depends(get_database),
-    x_user_role: str = Header(default="citizen"),
+    user: dict = Depends(require_roles("supervisor", "admin")),
 ):
-    _require_role(x_user_role, ("supervisor", "admin"))
     alert = await database["alerts"].find_one({"alert_code": alert_code})
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found.")
+    _check_village_access(user, alert.get("village", ""))
     if alert.get("status") != "Pending Verification":
         raise HTTPException(status_code=400, detail="Alert must be in 'Pending Verification' before supervisor review.")
+    if alert.get("corrective_action", {}).get("submitted_by") == user["username"] and user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Officers/supervisors cannot approve their own corrective actions.")
 
     now = datetime.now(timezone.utc)
     new_status = "Resolved" if payload.approve else "In Progress"
     timeline_entry = {
         "event": "Supervisor Approved Resolution" if payload.approve else "Supervisor Requested Further Action",
-        "actor": x_user_role,
+        "actor": user["username"],
         "timestamp": now.isoformat(),
         "details": payload.supervisor_remarks or ("Verified and closed" if payload.approve else "Re-opened for further action"),
     }
@@ -337,7 +350,11 @@ scheduler.add_job(check_and_escalate_alerts, "interval", seconds=30, id="escalat
 
 # ----------------- 6) List Alert Status -----------------
 @router.get("/status")
-async def list_alert_status(limit: int = 50, database=Depends(get_database)):
+async def list_alert_status(
+    limit: int = 50,
+    database=Depends(get_database),
+    user: dict = Depends(get_current_user),
+):
     alerts = []
     cursor = database["alerts"].find().sort("sent_at", -1).limit(limit)
     async for doc in cursor:

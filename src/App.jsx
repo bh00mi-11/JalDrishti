@@ -221,10 +221,12 @@ function statusPillClass(status) {
 }
 
 export default function App() {
+  const [authToken, setAuthToken] = useState(() => localStorage.getItem("jaldrishti_token") || "");
+  const [authUser, setAuthUser] = useState(null);
   const [userRole, setUserRole] = useState(null);
+  const [isSignupMode, setIsSignupMode] = useState(false);
   const [loginUsername, setLoginUsername] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
-  const [loginRole, setLoginRole] = useState("officer");
   const [loginError, setLoginError] = useState("");
 
   const [villages, setVillages] = useState(INITIAL_VILLAGES);
@@ -275,6 +277,40 @@ export default function App() {
   const triggerToast = (msg) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  // Restore session from JWT token on mount
+  useEffect(() => {
+    if (!authToken) return;
+    fetch(`${API_BASE}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${authToken}` }
+    })
+      .then(res => res.ok ? res.json() : Promise.reject())
+      .then(u => {
+        setAuthUser(u);
+        setUserRole(u.role);
+      })
+      .catch(() => {
+        localStorage.removeItem("jaldrishti_token");
+        setAuthToken("");
+        setAuthUser(null);
+        setUserRole(null);
+      });
+  }, [authToken]);
+
+  const handleLogout = async () => {
+    if (authToken) {
+      try {
+        await fetch(`${API_BASE}/api/auth/logout`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${authToken}` }
+        });
+      } catch {}
+    }
+    localStorage.removeItem("jaldrishti_token");
+    setAuthToken("");
+    setAuthUser(null);
+    setUserRole(null);
   };
 
   // Poll backend health, latest reading, historical readings, alerts, and federated simulation
@@ -381,9 +417,15 @@ export default function App() {
       } catch {}
 
       try {
-        const alertRes = await fetch(`${API_BASE}/api/alerts/status`);
-        if (alertRes.ok) {
-          setRecentAlerts(await alertRes.json());
+        if (authToken) {
+          const alertRes = await fetch(`${API_BASE}/api/alerts/status`, {
+            headers: { Authorization: `Bearer ${authToken}` }
+          });
+          if (alertRes.status === 401) {
+            handleLogout();
+          } else if (alertRes.ok) {
+            setRecentAlerts(await alertRes.json());
+          }
         }
       } catch {}
 
@@ -543,7 +585,7 @@ export default function App() {
       const qs = demoEscalation60s ? "?demo_deadline_seconds=60" : "";
       const res = await fetch(`${API_BASE}/api/alerts/dispatch${qs}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
         body: JSON.stringify({
           village: selectedVillage.name,
           turbidity: selectedVillage.turbidity,
@@ -619,14 +661,37 @@ export default function App() {
           </div>
 
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               if (!loginUsername.trim() || !loginPassword.trim()) {
-                setLoginError("Please enter both Officer/User ID and Password, or use Demo Role Access below.");
+                setLoginError("Please enter both Officer/User ID and Password.");
                 return;
               }
               setLoginError("");
-              setUserRole(loginRole);
+              try {
+                if (isSignupMode) {
+                  const sRes = await fetch(`${API_BASE}/api/auth/signup`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ username: loginUsername.trim(), password: loginPassword })
+                  });
+                  const sData = await sRes.json();
+                  if (!sRes.ok) { setLoginError(sData.detail || "Signup failed"); return; }
+                }
+                const lRes = await fetch(`${API_BASE}/api/auth/login`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ username: loginUsername.trim(), password: loginPassword })
+                });
+                const lData = await lRes.json();
+                if (!lRes.ok) { setLoginError(lData.detail || "Invalid credentials"); return; }
+                localStorage.setItem("jaldrishti_token", lData.access_token);
+                setAuthToken(lData.access_token);
+                setAuthUser(lData.user);
+                setUserRole(lData.user.role);
+              } catch {
+                setLoginError("Backend unreachable. Start FastAPI server to authenticate.");
+              }
             }}
             className="space-y-3"
           >
@@ -635,19 +700,6 @@ export default function App() {
                 {loginError}
               </div>
             )}
-            <div>
-              <label className="block text-xs font-semibold text-[#202B38] mb-1">Role</label>
-              <select
-                value={loginRole}
-                onChange={(e) => setLoginRole(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-[#DCE2E8] rounded focus:outline-none focus:border-[#2563A6]"
-              >
-                <option value="citizen">Citizen</option>
-                <option value="officer">Village Water Officer</option>
-                <option value="supervisor">Supervisor</option>
-                <option value="admin">Administrator</option>
-              </select>
-            </div>
             <div>
               <label className="block text-xs font-semibold text-[#202B38] mb-1">Officer / User ID</label>
               <input
@@ -669,28 +721,18 @@ export default function App() {
               />
             </div>
             <button type="submit" className="w-full py-2 rounded bg-[#17365D] hover:bg-[#2563A6] text-white text-xs font-semibold">
-              Sign In
+              {isSignupMode ? "Create Citizen Account" : "Sign In"}
             </button>
           </form>
 
-          <div className="border-t border-[#DCE2E8] pt-4 space-y-2">
-            <div className="text-[11px] font-semibold text-[#64748B] uppercase tracking-wide text-center">
-              Demo Role Access
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => setUserRole("admin")} className="py-2 px-2 rounded border border-[#DCE2E8] bg-[#F5F7FA] hover:bg-[#E2E8F0] text-xs font-semibold text-[#202B38]">
-                Administrator
-              </button>
-              <button type="button" onClick={() => setUserRole("supervisor")} className="py-2 px-2 rounded border border-[#DCE2E8] bg-[#F5F7FA] hover:bg-[#E2E8F0] text-xs font-semibold text-[#202B38]">
-                Supervisor
-              </button>
-              <button type="button" onClick={() => setUserRole("officer")} className="py-2 px-2 rounded border border-[#DCE2E8] bg-[#F5F7FA] hover:bg-[#E2E8F0] text-xs font-semibold text-[#202B38]">
-                Village Officer
-              </button>
-              <button type="button" onClick={() => setUserRole("citizen")} className="py-2 px-2 rounded border border-[#DCE2E8] bg-[#F5F7FA] hover:bg-[#E2E8F0] text-xs font-semibold text-[#202B38]">
-                Citizen
-              </button>
-            </div>
+          <div className="border-t border-[#DCE2E8] pt-3 text-center">
+            <button
+              type="button"
+              onClick={() => { setIsSignupMode(!isSignupMode); setLoginError(""); }}
+              className="text-xs font-semibold text-[#2563A6] underline"
+            >
+              {isSignupMode ? "Already have an account? Sign In" : "New user? Register Citizen Account"}
+            </button>
           </div>
         </div>
       </div>
@@ -741,7 +783,7 @@ export default function App() {
             </select>
 
             <button
-              onClick={() => setUserRole(null)}
+              onClick={handleLogout}
               className="px-3 py-1 rounded bg-white text-[#17365D] font-semibold hover:bg-slate-100"
             >
               {userRole === "admin" ? "Administrator" : userRole === "supervisor" ? "Supervisor" : userRole === "officer" ? "Village Officer" : "Citizen"} | Logout
@@ -800,7 +842,7 @@ export default function App() {
                     e.preventDefault();
                     const res = await fetch(`${API_BASE}/api/villages/`, {
                       method: "POST",
-                      headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+                      headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
                       body: JSON.stringify({
                         name: newVillageForm.name,
                         location: newVillageForm.location,
@@ -1149,7 +1191,7 @@ export default function App() {
                 if (!newPhForm.sample_id || !newPhForm.ph_value) return;
                 const res = await fetch(`${API_BASE}/api/manual-ph/`, {
                   method: "POST",
-                  headers: { "Content-Type": "application/json" },
+                  headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
                   body: JSON.stringify({ ...newPhForm, ph_value: parseFloat(newPhForm.ph_value), trial: 1 })
                 });
                 if (res.ok) {
@@ -1355,7 +1397,7 @@ export default function App() {
                 if (!newPhForm.sample_id || !newPhForm.ph_value) return;
                 const res = await fetch(`${API_BASE}/api/manual-ph/`, {
                   method: "POST",
-                  headers: { "Content-Type": "application/json" },
+                  headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
                   body: JSON.stringify({ ...newPhForm, ph_value: parseFloat(newPhForm.ph_value), trial: 1 })
                 });
                 if (res.ok) {
@@ -1502,7 +1544,7 @@ export default function App() {
                         e.preventDefault();
                         const res = await fetch(`${API_BASE}/api/alerts/${activeAlert.alert_code}/action`, {
                           method: "POST",
-                          headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+                          headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
                           body: JSON.stringify(actionForm)
                         });
                         const d = await res.json();
@@ -1538,7 +1580,7 @@ export default function App() {
                           onClick={async () => {
                             const res = await fetch(`${API_BASE}/api/alerts/${activeAlert.alert_code}/verify`, {
                               method: "POST",
-                              headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+                              headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
                               body: JSON.stringify({ approve: true, supervisor_remarks: supervisorRemarks })
                             });
                             const d = await res.json();
@@ -1552,7 +1594,7 @@ export default function App() {
                           onClick={async () => {
                             const res = await fetch(`${API_BASE}/api/alerts/${activeAlert.alert_code}/verify`, {
                               method: "POST",
-                              headers: { "Content-Type": "application/json", "X-User-Role": userRole || "citizen" },
+                              headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
                               body: JSON.stringify({ approve: false, supervisor_remarks: supervisorRemarks })
                             });
                             const d = await res.json();

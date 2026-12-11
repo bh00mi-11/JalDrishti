@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 from typing import Optional
 from datetime import datetime, timezone
 from database import get_database
+from auth import require_roles
 
 router = APIRouter()
 
@@ -30,11 +31,9 @@ async def list_villages(db=Depends(get_database)):
 async def create_village(
     payload: VillageCreate,
     db=Depends(get_database),
-    x_user_role: str = Header(default="citizen"),
+    user: dict = Depends(require_roles("officer", "supervisor", "admin")),
 ):
-    role = (x_user_role or "citizen").lower()
-    if role not in ("officer", "supervisor", "admin"):
-        raise HTTPException(status_code=403, detail=f"Role '{role}' is not authorized to add villages.")
+    role = user["role"]
 
     count = await db["villages"].count_documents({})
     village_id = f"VIL-{100 + count + 1}"

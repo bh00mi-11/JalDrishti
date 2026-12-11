@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime, timezone
 from database import get_database
+from auth import require_roles
 
 router = APIRouter()
 
@@ -55,7 +56,11 @@ async def list_manual_ph(sample_type: Optional[str] = None, limit: int = 100, db
     return results
 
 @router.post("/", status_code=201)
-async def create_manual_ph(entry: ManualPhCreate, db=Depends(get_database)):
+async def create_manual_ph(
+    entry: ManualPhCreate,
+    db=Depends(get_database),
+    user: dict = Depends(require_roles("officer", "supervisor", "admin")),
+):
     col = db["manual_ph_readings"]
     doc = entry.model_dump()
     doc["observed_at"] = datetime.now(timezone.utc)

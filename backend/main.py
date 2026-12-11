@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from routes import readings, alerts, vision, analyze, federated, manual_ph, screening, villages, villages
+from routes import readings, alerts, vision, analyze, federated, manual_ph, screening, villages, auth, villages
 from contextlib import asynccontextmanager
 from database import db
 
@@ -52,7 +52,9 @@ app.include_router(federated.router, prefix="/api/federated", tags=["Federated"]
 app.include_router(manual_ph.router, prefix="/api/manual-ph", tags=["Manual pH"])
 app.include_router(screening.router, prefix="/api/screening", tags=["Screening"])
 app.include_router(villages.router, prefix="/api/villages", tags=["Villages"])
+app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
 app.include_router(villages.router, prefix="/api/villages", tags=["Villages"])
+app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
 
 @app.get("/api/health")
 async def health_check():
