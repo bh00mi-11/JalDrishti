@@ -1075,7 +1075,9 @@ export default function App() {
                   <div>
                     <h2 className="text-lg font-bold text-[#17365D]">{selectedVillage.name}</h2>
                     <p className="text-sm text-[#64748B]">
-                      {selectedVillage.location} | Source: {selectedVillage.waterSource} |{" "}
+                      {selectedVillage.location} | Source: {selectedVillage.waterSource}
+                      {(userRole === "admin" || userRole === "officer") && ` | ID: ${selectedVillage.id} | Node: ${selectedVillage.node_id || selectedVillage.id}`}
+                      {" | "}
                       {selectedVillage.id === "VIL-001"
                         ? (sensorStale ? `Sensor Offline / Last Recorded: ${selectedVillage.lastUpdated}` : `Live: ${selectedVillage.lastUpdated}`)
                         : `Updated: ${selectedVillage.lastUpdated}`}
@@ -1090,14 +1092,19 @@ export default function App() {
                   <div className="p-4 rounded border border-[#DCE2E8] bg-[#F8FAFC] space-y-2">
                     <div className="flex justify-between items-center">
                       <span className="text-xs font-bold text-[#64748B] uppercase">TDS (Solids)</span>
-                      <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${selectedVillage.tds > 1000 ? "status-pill-critical" : selectedVillage.tds > 500 ? "status-pill-caution" : "status-pill-normal"}`}>
-                        {selectedVillage.tds > 1000 ? "Unsafe" : selectedVillage.tds > 500 ? "Caution" : "Safe"}
-                      </span>
+                      {selectedVillage.tds === null ? (
+                        <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-[#F1F5F9] text-[#64748B]">Not measured</span>
+                      ) : (
+                        <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${selectedVillage.tds > 1000 ? "status-pill-critical" : selectedVillage.tds > 500 ? "status-pill-caution" : "status-pill-normal"}`}>
+                          {selectedVillage.tds > 1000 ? "Unsafe" : selectedVillage.tds > 500 ? "Caution" : "Safe"}
+                        </span>
+                      )}
                     </div>
                     <div className="text-3xl font-bold text-[#202B38]">
-                      {selectedVillage.tds !== null ? Number(selectedVillage.tds).toFixed(2) : "N/A"} <span className="text-sm font-normal text-[#64748B]">{selectedVillage.tdsUnit}</span>
+                      {selectedVillage.tds !== null ? Number(selectedVillage.tds).toFixed(2) : "N/A"} <span className="text-sm font-normal text-[#64748B]">{selectedVillage.tds !== null ? selectedVillage.tdsUnit : ""}</span>
                     </div>
-                    <div className="w-full h-2.5 bg-[#E2E8F0] rounded overflow-hidden">
+                    {selectedVillage.tds !== null && (
+                      <div className="w-full h-2.5 bg-[#E2E8F0] rounded overflow-hidden">
                       <div
                         className={`h-full ${selectedVillage.tds > 1000 ? "bg-[#B42318]" : selectedVillage.tds > 500 ? "bg-[#B7791F]" : "bg-[#287A48]"}`}
                         style={{ width: `${Math.min(100, (selectedVillage.tds / 1500) * 100)}%` }}
@@ -1149,12 +1156,16 @@ export default function App() {
                   <div className="p-4 rounded border border-[#DCE2E8] bg-[#F8FAFC] space-y-2">
                     <div className="flex justify-between items-center">
                       <span className="text-xs font-bold text-[#64748B] uppercase">Turbidity / Optical</span>
-                      <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${selectedVillage.turbidityUnit === "V_uncalibrated" ? "status-pill-neutral" : selectedVillage.turbidity > 5 ? "status-pill-critical" : "status-pill-normal"}`}>
-                        {selectedVillage.turbidityUnit === "V_uncalibrated" ? "Uncalibrated" : selectedVillage.turbidity > 5 ? "High" : "Clear"}
-                      </span>
+                      {selectedVillage.turbidity === null ? (
+                        <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-[#F1F5F9] text-[#64748B]">Not measured</span>
+                      ) : (
+                        <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${selectedVillage.turbidityUnit === "V_uncalibrated" ? "status-pill-neutral" : selectedVillage.turbidity > 5 ? "status-pill-critical" : "status-pill-normal"}`}>
+                          {selectedVillage.turbidityUnit === "V_uncalibrated" ? "Uncalibrated" : selectedVillage.turbidity > 5 ? "High" : "Clear"}
+                        </span>
+                      )}
                     </div>
                     <div className="text-3xl font-bold text-[#202B38]">
-                      {selectedVillage.turbidityUnit !== "NTU" ? Number(selectedVillage.turbidity).toFixed(3) : Number(selectedVillage.turbidity).toFixed(2)} <span className="text-sm font-normal text-[#64748B]">{selectedVillage.turbidityUnit}</span>
+                      {selectedVillage.turbidity === null ? "N/A" : (selectedVillage.turbidityUnit !== "NTU" ? Number(selectedVillage.turbidity).toFixed(3) : Number(selectedVillage.turbidity).toFixed(2))} <span className="text-sm font-normal text-[#64748B]">{selectedVillage.turbidity !== null ? selectedVillage.turbidityUnit : ""}</span>
                     </div>
                     {selectedVillage.turbidityUnit === "NTU" && (
                       <div className="w-full h-2.5 bg-[#E2E8F0] rounded overflow-hidden">
@@ -1175,9 +1186,12 @@ export default function App() {
 
               <div className="portal-card p-5 space-y-3">
                 <h3 className="text-sm font-bold text-[#17365D] border-b border-[#DCE2E8] pb-2">
-                  SHAP Feature Attribution
+                  {selectedVillage.dataSource === "SIMULATED" ? "SHAP Feature Attribution" : "Preliminary Parameter Assessment"}
                 </h3>
                 {selectedVillage.shap.length === 0 ? (
+                  (selectedVillage.tds === null && selectedVillage.turbidity === null) ? (
+                    <div className="text-xs text-[#64748B]">Awaiting sensor connection — no measured parameters to assess.</div>
+                  ) : (
                   <div className="space-y-2.5">
                     {(() => {
                       const tdsPct = Math.min(100, Math.round((Number(selectedVillage.tds || 0) / 500) * 100));
