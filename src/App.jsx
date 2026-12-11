@@ -1500,20 +1500,44 @@ export default function App() {
                       <thead>
                         <tr className="border-b border-[#DCE2E8] bg-[#F5F7FA]">
                           <th className="p-2">Code</th>
+                          <th className="p-2">Source</th>
                           <th className="p-2">Officer</th>
-                          <th className="p-2">Mode</th>
+                          <th className="p-2">Delivery</th>
                           <th className="p-2">Status</th>
-                          <th className="p-2">Select</th>
+                          <th className="p-2">Actions</th>
                         </tr>
                       </thead>
                       <tbody>
                         {recentAlerts.map((a, idx) => (
                           <tr key={a.id || idx} className="border-b border-[#DCE2E8]">
                             <td className="p-2 font-mono font-bold">{a.alert_code || a.id}</td>
+                            <td className="p-2">{a.alert_source || "MANUAL"}</td>
                             <td className="p-2">{a.assigned_officer || a.village}</td>
-                            <td className="p-2">{a.delivery_mode || "twilio"}</td>
-                            <td className="p-2"><span className={`px-2 py-0.5 rounded font-semibold ${statusPillClass(a.status)}`}>{a.status}</span></td>
+                            <td className="p-2">{a.delivery_status || a.delivery_mode || "twilio"}</td>
                             <td className="p-2">
+                              <span className={`px-2 py-0.5 rounded font-semibold ${statusPillClass(a.status)}`}>{a.status}</span>
+                              {a.is_overdue_unresolved && (
+                                <span className="ml-1 px-1.5 py-0.5 rounded bg-[#FEF2F2] text-[#B42318] border border-[#FECACA] text-[10px] font-bold">
+                                  Overdue
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-2 flex items-center gap-2">
+                              {userRole !== "citizen" && a.status === "Pending" && a.alert_code && (
+                                <button
+                                  onClick={async () => {
+                                    const res = await fetch(`${API_BASE}/api/alerts/${a.alert_code}/acknowledge`, {
+                                      method: "POST",
+                                      headers: { Authorization: `Bearer ${authToken}` }
+                                    });
+                                    const d = await res.json();
+                                    triggerToast(res.ok ? `${a.alert_code} Acknowledged.` : (d.detail || "Acknowledge failed"));
+                                  }}
+                                  className="px-2 py-0.5 rounded bg-[#17365D] text-white text-[11px] font-semibold"
+                                >
+                                  Acknowledge
+                                </button>
+                              )}
                               <button onClick={() => setSelectedAlertCode(a.alert_code || a.id)} className="text-[#2563A6] font-semibold underline">
                                 Inspect
                               </button>

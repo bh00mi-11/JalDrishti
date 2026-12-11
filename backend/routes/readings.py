@@ -37,7 +37,35 @@ async def create_reading(reading: SensorReadingCreate, db=Depends(get_database))
     
     created_reading = await db["sensor_readings"].find_one({"_id": result.inserted_id})
     created_reading["id"] = str(created_reading["_id"])
-    
+
+    # Autonomous server-side evaluation & alerting (never fails ingestion)
+    try:
+        from routes.alerts import create_and_dispatch_alert_internal
+        vid = reading_dict.get("village_id", "VIL-001")
+        tds_val = float(reading_dict.get("tds", 0))
+        ph_val = float(reading_dict.get("ph", 7.0))
+        turb_val = float(reading_dict.get("turbidity", 0))
+        tds_st = reading_dict.get("tds_status")
+
+        if tds_st in ("ZERO_FLOOR_OR_IN_AIR", "OUT_OF_RANGE"):
+            await create_and_dispatch_alert_internal(
+                database=db, village=vid, status_label="Sensor Fault / Out-of-Range",
+                tds=tds_val, ph=ph_val, turbidity=turb_val,
+                reason=f"Sensor maintenance required: tds_status={tds_st}",
+                alert_source="SYSTEM_AUTO", alert_category="SENSOR_FAULT",
+                trigger_reading_id=created_reading["id"],
+            )
+        elif tds_val > 500.0:
+            await create_and_dispatch_alert_internal(
+                database=db, village=vid, status_label="Preliminary: Outside Reference Limits",
+                tds=tds_val, ph=ph_val, turbidity=turb_val,
+                reason=f"Preliminary TDS ({tds_val:.2f} ppm) exceeds BIS 500 mg/L reference",
+                alert_source="SYSTEM_AUTO", alert_category="PRELIMINARY_RISK",
+                trigger_reading_id=created_reading["id"],
+            )
+    except Exception as e:
+        print(f"[Auto-Alert Hook Warning]: {e}")
+
     return created_reading
 
 @router.get("/", response_model=List[SensorReadingResponse])

@@ -61,6 +61,10 @@ async def create_manual_ph(
     db=Depends(get_database),
     user: dict = Depends(require_roles("officer", "supervisor", "admin")),
 ):
+    if user["role"] != "admin" and "*" not in user.get("assigned_villages", []):
+        target = entry.node_id or entry.location
+        if not any(v in target for v in user.get("assigned_villages", [])):
+            raise HTTPException(status_code=403, detail=f"User '{user['username']}' is not authorized for '{target}'.")
     col = db["manual_ph_readings"]
     doc = entry.model_dump()
     doc["observed_at"] = datetime.now(timezone.utc)
