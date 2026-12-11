@@ -14,7 +14,7 @@ services:
       - key: DATABASE_NAME
         value: water_quality_db
       - key: ENABLE_DEMO_ACCOUNTS
-        value: "false"
+        value: "true"
       - key: EXPOSE_ADMIN_DEMO_LOGIN
         value: "false"
       - key: ENABLE_WHATSAPP_DEMO_MODE
