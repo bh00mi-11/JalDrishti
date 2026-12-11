@@ -1110,6 +1110,7 @@ export default function App() {
                         style={{ width: `${Math.min(100, (selectedVillage.tds / 1500) * 100)}%` }}
                       />
                     </div>
+                    )}
                     <div className="text-xs text-[#64748B]">Status: {selectedVillage.tdsStatus} | Limit: 500 mg/L</div>
                   </div>
 
@@ -1231,6 +1232,7 @@ export default function App() {
                       );
                     })()}
                   </div>
+                  )
                 ) : (
                   <div className="space-y-2.5">
                     {selectedVillage.shap.map((s, i) => (
