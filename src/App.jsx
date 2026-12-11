@@ -579,6 +579,43 @@ export default function App() {
     }
   }, [currentTab, villages]);
 
+  const [demoWhatsAppConfig, setDemoWhatsAppConfig] = useState({ enabled: false, village_id: "VIL-002" });
+
+  useEffect(() => {
+    if (!authToken) return;
+    fetch(`${API_BASE}/api/alerts/demo-config`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.enabled === "boolean") setDemoWhatsAppConfig(d);
+      })
+      .catch(() => {});
+  }, [authToken]);
+
+  const handleTriggerDemoWhatsApp = async () => {
+    if (!authToken) return;
+    setIsDispatchingAlert(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/alerts/demo-whatsapp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          village: demoWhatsAppConfig.village_id,
+          demo_deadline_seconds: 60,
+        }),
+      });
+      if (res.ok) {
+        await fetchAlertsStatus();
+      }
+    } finally {
+      setIsDispatchingAlert(false);
+    }
+  };
+
   const handleSendWhatsAppAlert = async () => {
     setIsDispatchingAlert(true);
     try {
@@ -1484,6 +1521,15 @@ export default function App() {
                   >
                     {isDispatchingAlert ? "Sending..." : `Dispatch Alert for ${selectedVillage.id}`}
                   </button>
+                  {userRole === "admin" && demoWhatsAppConfig.enabled && (
+                    <button
+                      onClick={handleTriggerDemoWhatsApp}
+                      disabled={isDispatchingAlert}
+                      className="w-full py-2 rounded border border-[#17365D] text-[#17365D] hover:bg-[#F5F7FA] text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      {isDispatchingAlert ? "Sending..." : `Send WhatsApp Demo Alert (${demoWhatsAppConfig.village_id})`}
+                    </button>
+                  )}
                 </div>
               )}
 

@@ -198,6 +198,143 @@ async def create_and_dispatch_alert_internal(
         }
 
 
+class DemoWhatsAppRequest(BaseModel):
+    village: str = "VIL-002"
+    turbidity: float = 14.2
+    tds: float = 1280.0
+    ph: float = 9.2
+    demo_deadline_seconds: int = 60
+
+
+# ----------------- 1b) Controlled WhatsApp Demo Mode (Admin Only) -----------------
+@router.get("/demo-config")
+async def get_demo_whatsapp_config(user: dict = Depends(get_current_user)):
+    return {
+        "enabled": os.getenv("ENABLE_WHATSAPP_DEMO_MODE", "false").lower() == "true",
+        "village_id": os.getenv("DEMO_SYNTHETIC_VILLAGE_ID", "VIL-002"),
+    }
+
+
+@router.post("/demo-whatsapp")
+async def trigger_demo_whatsapp_alert(
+    request: DemoWhatsAppRequest,
+    database=Depends(get_database),
+    user: dict = Depends(require_roles("admin")),
+):
+    if os.getenv("ENABLE_WHATSAPP_DEMO_MODE", "false").lower() != "true":
+        raise HTTPException(
+            status_code=403,
+            detail="WhatsApp demonstration mode is disabled. Set ENABLE_WHATSAPP_DEMO_MODE=true.",
+        )
+
+    designated_village = os.getenv("DEMO_SYNTHETIC_VILLAGE_ID", "VIL-002")
+    if request.village != designated_village:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Demo WhatsApp alerts are restricted to the designated synthetic village ({designated_village}).",
+        )
+
+    if not _is_simulated_village(request.village):
+        raise HTTPException(
+            status_code=400,
+            detail="Demo WhatsApp alerts cannot be triggered for a physical monitoring village.",
+        )
+
+    demo_officer_wa = (os.getenv("DEMO_OFFICER_WHATSAPP") or "").strip()
+    demo_supervisor_wa = (os.getenv("DEMO_SUPERVISOR_WHATSAPP") or "").strip()
+    if not demo_officer_wa:
+        raise HTTPException(status_code=400, detail="DEMO_OFFICER_WHATSAPP is not configured.")
+
+    existing = await database["alerts"].find_one({
+        "village": request.village,
+        "is_demo_incident": True,
+        "status": {"$in": ["Pending", "Acknowledged", "In Progress", "Pending Verification", "Escalated"]},
+    })
+    if existing:
+        return {
+            "status": "deduplicated",
+            "alert_id": str(existing["_id"]),
+            "alert_code": existing.get("alert_code"),
+            "action_status": existing.get("status"),
+            "is_demo_incident": True,
+            "message": "Active demo alert already exists for this village.",
+        }
+
+    now = datetime.now(timezone.utc)
+    count = await database["alerts"].count_documents({})
+    alert_code = f"JD-{count + 1:03d}"
+    deadline_at = now + timedelta(seconds=max(15, request.demo_deadline_seconds))
+    reason = (
+        f"DEMO_WHATSAPP: Synthetic water quality scenario "
+        f"(TDS={request.tds} ppm, pH={request.ph}, Turbidity={request.turbidity} NTU)"
+    )
+    msg = (
+        f"DEMO ALERT — NOT A REAL WATER QUALITY INCIDENT\n"
+        f"Alert ID: {alert_code}\n"
+        f"Location: {request.village} (Synthetic Demo)\n"
+        f"Severity: HIGH\n"
+        f"Reason: {reason}\n"
+        f"Reply 'ACK {alert_code}' to acknowledge."
+    )
+
+    try:
+        msg_sid = send_twilio_whatsapp(msg, to_number=demo_officer_wa)
+        delivery_mode = "twilio_whatsapp_demo"
+        delivery_status = "Delivered"
+    except Exception as e:
+        msg_sid = f"FAIL_DEMO_{alert_code}_{int(now.timestamp())}"
+        delivery_mode = "failed"
+        delivery_status = f"Failed: {str(e)[:120]}"
+
+    alert_doc = {
+        "alert_code": alert_code,
+        "village": request.village,
+        "is_simulated": True,
+        "is_demo_incident": True,
+        "alert_source": "DEMO_WHATSAPP",
+        "alert_category": "DEMO_SCENARIO",
+        "assigned_officer": "Demo Officer",
+        "assigned_whatsapp": demo_officer_wa,
+        "supervisor_whatsapp": demo_supervisor_wa or None,
+        "severity": "HIGH",
+        "anomaly_reason": reason,
+        "required_action": "Reply ACK via WhatsApp and submit corrective action in dashboard.",
+        "status": "Pending",
+        "sent_at": now,
+        "deadline_at": deadline_at,
+        "demo_mode": True,
+        "message_sid": msg_sid,
+        "delivery_mode": delivery_mode,
+        "delivery_status": delivery_status,
+        "water_status": "DEMO_UNSAFE",
+        "turbidity": request.turbidity,
+        "ph": request.ph,
+        "tds": request.tds,
+        "corrective_action": None,
+        "timeline": [
+            {
+                "event": "Demo Alert Dispatched (DEMO_WHATSAPP)",
+                "actor": user.get("username", "admin"),
+                "timestamp": now.isoformat(),
+                "details": f"{delivery_status} | {reason}",
+            }
+        ],
+    }
+    result = await database["alerts"].insert_one(alert_doc)
+    return {
+        "status": "success",
+        "alert_id": str(result.inserted_id),
+        "alert_code": alert_code,
+        "alert_source": "DEMO_WHATSAPP",
+        "is_simulated": True,
+        "is_demo_incident": True,
+        "message_sid": msg_sid,
+        "delivery_mode": delivery_mode,
+        "delivery_status": delivery_status,
+        "action_status": "Pending",
+    }
+
+
 # ----------------- 1) Manual Dispatch -----------------
 @router.post("/dispatch")
 async def dispatch_alert(
@@ -418,10 +555,18 @@ async def check_and_escalate_alerts(database=None):
                 continue
             code = alert.get("alert_code", alert_id_str)
             is_sim = bool(alert.get("is_simulated"))
-            sup_wa = alert.get("supervisor_whatsapp") or os.getenv("DISTRICT_OFFICIAL_NUMBER") or os.getenv("TWILIO_WHATSAPP_TO")
-            msg = f"ESCALATION [{code}]: Unacknowledged alert at {alert.get('village')} past deadline."
+            is_demo = bool(alert.get("is_demo_incident"))
+            if is_demo:
+                sup_wa = alert.get("supervisor_whatsapp") or os.getenv("DEMO_SUPERVISOR_WHATSAPP")
+                msg = (
+                    f"DEMO ALERT — NOT A REAL WATER QUALITY INCIDENT\n"
+                    f"ESCALATION [{code}]: Unacknowledged demo alert at {alert.get('village')} past deadline."
+                )
+            else:
+                sup_wa = alert.get("supervisor_whatsapp") or os.getenv("DISTRICT_OFFICIAL_NUMBER") or os.getenv("TWILIO_WHATSAPP_TO")
+                msg = f"ESCALATION [{code}]: Unacknowledged alert at {alert.get('village')} past deadline."
 
-            if is_sim:
+            if is_sim and not is_demo:
                 esc_sid = f"SIM_ESC_{code}_{int(now.timestamp())}"
                 esc_mode = "simulated"
                 esc_status = "Simulated"
