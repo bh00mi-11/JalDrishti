@@ -1096,7 +1096,6 @@ export default function App() {
                   </div>
 
                   <div className="p-4 rounded border border-[#DCE2E8] bg-[#F8FAFC] space-y-2">
-                    <div className="flex justify-between items-center">
                     {(() => {
                       const displayPh = selectedVillage.dataSource === "SIMULATED"
                         ? selectedVillage.ph
