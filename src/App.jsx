@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { translations } from './translations';
 
-const API_BASE = "http://localhost:8000";
+const API_BASE = import.meta.env.VITE_API_BASE ?? (import.meta.env.DEV ? "http://localhost:8000" : "");
 
 const INITIAL_VILLAGES = [
   {
@@ -228,6 +228,38 @@ export default function App() {
   const [loginUsername, setLoginUsername] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
+  const [demoAccounts, setDemoAccounts] = useState([]);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/auth/demo-accounts`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && d.enabled && Array.isArray(d.accounts)) setDemoAccounts(d.accounts);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleDemoLogin = async (roleKey) => {
+    setLoginError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/demo-login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: roleKey }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLoginError(data.detail || "Demo login failed");
+        return;
+      }
+      setAuthToken(data.access_token);
+      setAuthUser(data.user);
+      setUserRole(data.user.role);
+      setIsAuthenticated(true);
+    } catch {
+      setLoginError("Backend unreachable. Start FastAPI server to authenticate.");
+    }
+  };
 
   const [villages, setVillages] = useState(INITIAL_VILLAGES);
   const [selectedVillageId, setSelectedVillageId] = useState("VIL-001");
@@ -581,6 +613,27 @@ export default function App() {
 
   const [demoWhatsAppConfig, setDemoWhatsAppConfig] = useState({ enabled: false, village_id: "VIL-002" });
 
+  const fetchAlertsStatus = async () => {
+    if (!authToken) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/alerts/status`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.ok) {
+        const d = await res.json();
+        const list = Array.isArray(d) ? d : (Array.isArray(d?.alerts) ? d.alerts : []);
+        setRecentAlerts(list);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (!authToken) return;
+    fetchAlertsStatus();
+    const id = setInterval(fetchAlertsStatus, 10000);
+    return () => clearInterval(id);
+  }, [authToken]);
+
   useEffect(() => {
     if (!authToken) return;
     fetch(`${API_BASE}/api/alerts/demo-config`, {
@@ -761,6 +814,26 @@ export default function App() {
               {isSignupMode ? "Create Citizen Account" : "Sign In"}
             </button>
           </form>
+
+          {!isSignupMode && demoAccounts.length > 0 && (
+            <div className="border-t border-[#DCE2E8] pt-3 space-y-2">
+              <div className="text-[11px] font-semibold text-[#64748B] uppercase tracking-wide text-center">
+                Demo Login (JWT Authenticated)
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {demoAccounts.map((acc) => (
+                  <button
+                    key={acc.role}
+                    type="button"
+                    onClick={() => handleDemoLogin(acc.role)}
+                    className="py-1.5 px-2 rounded border border-[#DCE2E8] bg-[#F8FAFC] hover:bg-[#EEF2F6] text-[#17365D] text-xs font-semibold cursor-pointer"
+                  >
+                    {acc.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="border-t border-[#DCE2E8] pt-3 text-center">
             <button
@@ -1499,7 +1572,7 @@ export default function App() {
         {currentTab === "whatsapp" && (
           <div className="space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {userRole !== "citizen" && (
+              {userRole === "admin" && (
                 <div className="lg:col-span-5 portal-card p-5 space-y-4">
                   <div className="border-b border-[#DCE2E8] pb-3">
                     <h2 className="text-base font-bold text-[#17365D]">Alert Dispatch &amp; Demo Mode</h2>
@@ -1533,7 +1606,7 @@ export default function App() {
                 </div>
               )}
 
-              <div className={`${userRole !== "citizen" ? "lg:col-span-7" : "lg:col-span-12"} portal-card p-5 space-y-4`}>
+              <div className={`${userRole === "admin" ? "lg:col-span-7" : "lg:col-span-12"} portal-card p-5 space-y-4`}>
                 <div className="border-b border-[#DCE2E8] pb-3">
                   <h2 className="text-base font-bold text-[#17365D]">Alert Lifecycle &amp; Escalation Log</h2>
                   <p className="text-xs text-[#64748B]">Pending → Acknowledged → In Progress → Pending Verification → Resolved (or Escalated)</p>
