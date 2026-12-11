@@ -15,6 +15,8 @@ This enables early intervention instead of relying entirely on periodic inspecti
 
 ## System Architecture
 
+![JalDrishti System Architecture](docs/system-architecture.jpg)
+
 JalDrishti connects field-level sensor acquisition with cloud-based intelligent analysis, a monitoring dashboard, and an automated alert-management workflow. Sensor readings from the ESP32 node are transmitted to the FastAPI backend, persisted in MongoDB, evaluated for anomalies and risk indicators, and surfaced on the React dashboard alongside automated WhatsApp notifications.
 
 ## Key Features
