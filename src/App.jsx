@@ -12,7 +12,7 @@ const INITIAL_VILLAGES = [
     population: 2450,
     waterSource: "Deep Borewell (120m)",
     tds: 312.00,
-    ph: 8.03,
+    ph: null,
     turbidity: 2.450,
     tdsUnit: "ppm",
     tdsStatus: "UNCALIBRATED",
@@ -714,6 +714,10 @@ export default function App() {
     }
   };
 
+  const latestManualPhForSelected = manualPhList.find(
+    (p) => p.node_id === selectedVillage.id || p.location === selectedVillage.id
+  ) || null;
+
   const startVoiceQuery = () => {
     if (!("webkitSpeechRecognition" in window) && !("SpeechRecognition" in window)) {
       setVoiceResponse("Web Speech API is not supported in this browser.");
@@ -727,7 +731,10 @@ export default function App() {
     rec.onresult = (e) => {
       const text = e.results[0][0].transcript;
       setVoiceTranscript(text);
-      const ans = `${selectedVillage.name}: TDS is ${selectedVillage.tds} ${selectedVillage.tdsUnit}, manual pH is ${selectedVillage.ph}, status is ${selectedVillage.status}.`;
+      const phDisplay = selectedVillage.dataSource === "SIMULATED"
+        ? selectedVillage.ph
+        : (latestManualPhForSelected ? Number(latestManualPhForSelected.ph_value).toFixed(2) : "Not measured");
+      const ans = `${selectedVillage.name}: TDS is ${selectedVillage.tds} ${selectedVillage.tdsUnit}, manual pH is ${phDisplay}, status is ${selectedVillage.status}.`;
       setVoiceResponse(ans);
       if ("speechSynthesis" in window) {
         window.speechSynthesis.speak(new SpeechSynthesisUtterance(ans));
@@ -1090,23 +1097,43 @@ export default function App() {
 
                   <div className="p-4 rounded border border-[#DCE2E8] bg-[#F8FAFC] space-y-2">
                     <div className="flex justify-between items-center">
-                      <span className="text-xs font-bold text-[#64748B] uppercase">pH (Manual)</span>
-                      <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${(selectedVillage.ph < 6.5 || selectedVillage.ph > 8.5) ? "status-pill-critical" : "status-pill-normal"}`}>
-                        {(selectedVillage.ph < 6.5 || selectedVillage.ph > 8.5) ? "Unsafe" : "Optimal"}
-                      </span>
-                    </div>
-                    <div className="text-3xl font-bold text-[#202B38]">
-                      {selectedVillage.ph !== null ? Number(selectedVillage.ph).toFixed(2) : "Not Paired"} <span className="text-sm font-normal text-[#64748B]">{selectedVillage.ph !== null ? "pH" : ""}</span>
-                    </div>
-                    {selectedVillage.ph !== null && (
-                      <div className="w-full h-2.5 bg-[#E2E8F0] rounded overflow-hidden">
-                        <div
-                          className={`h-full ${(selectedVillage.ph < 6.5 || selectedVillage.ph > 8.5) ? "bg-[#B42318]" : "bg-[#287A48]"}`}
-                          style={{ width: `${Math.min(100, (selectedVillage.ph / 14) * 100)}%` }}
-                        />
-                      </div>
-                    )}
-                    <div className="text-xs text-[#64748B]">{selectedVillage.phSource}</div>
+                    {(() => {
+                      const displayPh = selectedVillage.dataSource === "SIMULATED"
+                        ? selectedVillage.ph
+                        : (latestManualPhForSelected ? Number(latestManualPhForSelected.ph_value) : null);
+                      return (
+                        <>
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-[#64748B] uppercase">pH (Manual)</span>
+                            {displayPh !== null ? (
+                              <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${(displayPh < 6.5 || displayPh > 8.5) ? "status-pill-critical" : "status-pill-normal"}`}>
+                                {(displayPh < 6.5 || displayPh > 8.5) ? "Outside 6.5–8.5" : "Within 6.5–8.5"}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-[#F1F5F9] text-[#64748B]">Not measured</span>
+                            )}
+                          </div>
+                          <div className="text-3xl font-bold text-[#202B38]">
+                            {displayPh !== null ? Number(displayPh).toFixed(2) : "Not measured"} <span className="text-sm font-normal text-[#64748B]">{displayPh !== null ? "pH" : ""}</span>
+                          </div>
+                          {displayPh !== null && (
+                            <div className="w-full h-2.5 bg-[#E2E8F0] rounded overflow-hidden">
+                              <div
+                                className={`h-full ${(displayPh < 6.5 || displayPh > 8.5) ? "bg-[#B42318]" : "bg-[#287A48]"}`}
+                                style={{ width: `${Math.min(100, (displayPh / 14) * 100)}%` }}
+                              />
+                            </div>
+                          )}
+                          <div className="text-xs text-[#64748B]">
+                            {selectedVillage.dataSource === "SIMULATED"
+                              ? selectedVillage.phSource
+                              : (latestManualPhForSelected
+                                ? `Manual pH (${latestManualPhForSelected.sample_type}) · ${latestManualPhForSelected.timestamp_ist || "Recorded"}`
+                                : "Manual handheld pH meter (not paired with sensors)")}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
 
                   <div className="p-4 rounded border border-[#DCE2E8] bg-[#F8FAFC] space-y-2">
@@ -1375,7 +1402,7 @@ export default function App() {
                     <div><span className="font-semibold">3-Reading Moving Avg:</span> {ma3 !== null ? `${ma3.toFixed(2)} ppm` : "N/A"}</div>
                     <div><span className="font-semibold">Short-Term Trend:</span> {trendLabel}</div>
                     <div className="pt-2 border-t border-[#DCE2E8]">
-                      <span className="font-semibold">Manual pH:</span> {selectedVillage.ph !== null ? `${Number(selectedVillage.ph).toFixed(2)} pH` : "N/A"} (Manually recorded)
+                      <span className="font-semibold">Manual pH:</span> {(selectedVillage.dataSource === "SIMULATED" ? selectedVillage.ph : (latestManualPhForSelected ? Number(latestManualPhForSelected.ph_value) : null)) !== null ? `${Number(selectedVillage.dataSource === "SIMULATED" ? selectedVillage.ph : latestManualPhForSelected.ph_value).toFixed(2)} pH` : "Not measured"} (Manually recorded)
                     </div>
                     <div>
                       <span className="font-semibold">Turbidity:</span> {Number(selectedVillage.turbidity).toFixed(3)} V (Observational optical voltage only; not used for prediction)
