@@ -285,7 +285,7 @@ export default function App() {
   const [demoEscalation60s, setDemoEscalation60s] = useState(true);
   const [selectedAlertCode, setSelectedAlertCode] = useState("");
   const [showAddVillage, setShowAddVillage] = useState(false);
-  const [newVillageForm, setNewVillageForm] = useState({ name: "", location: "", water_source: "Borewell", lat: "18.65", lng: "73.85", population: "1200" });
+  const [newVillageForm, setNewVillageForm] = useState({ name: "", location: "", water_source: "Borewell", lat: "", lng: "", population: "" });
   const [actionForm, setActionForm] = useState({ corrective_action: "", inspection_remarks: "", evidence_note: "", gps_coords: "" });
   const [supervisorRemarks, setSupervisorRemarks] = useState("");
   const [verificationFile, setVerificationFile] = useState(null);
@@ -612,6 +612,8 @@ export default function App() {
   }, [currentTab, villages]);
 
   const [demoWhatsAppConfig, setDemoWhatsAppConfig] = useState({ enabled: false, village_id: "VIL-002" });
+  const [adminUserForm, setAdminUserForm] = useState({ username: "", password: "", role: "officer", assigned_villages: "VIL-001" });
+  const [adminUserMsg, setAdminUserMsg] = useState("");
 
   const fetchAlertsStatus = async () => {
     if (!authToken) return;
@@ -972,15 +974,15 @@ export default function App() {
                     const d = await res.json();
                     if (!res.ok) { triggerToast(d.detail || "Failed to add village"); return; }
                     setVillages(prev => [...prev, {
-                      ...d, tds: 0, ph: 7.00, turbidity: 0, tdsUnit: "ppm", tdsStatus: "AWAITING_DATA",
+                      ...d, tds: null, ph: null, turbidity: null, tdsUnit: "ppm", tdsStatus: "AWAITING_DATA",
                       turbidityUnit: "V (uncalibrated optical reading)", turbidityStatus: "AWAITING_DATA",
-                      phSource: "Manual (not paired with sensors)", dataSource: "Registered Village (MongoDB)",
-                      status: "SAFE", anomalyType: "Awaiting Readings", anomalyScore: null,
-                      daysToUnsafe: "Awaiting Data", shap: [], history: [], forecast: [], lastUpdated: "Registered"
+                      phSource: "Manual handheld pH meter (not paired with sensors)", dataSource: "Registered Village (MongoDB)",
+                      status: "Awaiting Sensor Connection", anomalyType: "Awaiting Sensor Connection", anomalyScore: null,
+                      daysToUnsafe: "Awaiting Data", shap: [], history: [], forecast: [], lastUpdated: "Awaiting Sensor Connection"
                     }]);
-                    setNewVillageForm({ name: "", location: "", water_source: "Borewell", lat: "18.65", lng: "73.85", population: "1200" });
+                    setNewVillageForm({ name: "", location: "", water_source: "Borewell", lat: "", lng: "", population: "" });
                     setShowAddVillage(false);
-                    triggerToast(`Village ${d.name} (${d.id}) saved to MongoDB.`);
+                    triggerToast(`Village ${d.name} (${d.id}) saved. Node ID: ${d.node_id} — configure ESP32 with node_id="${d.node_id}" to stream readings.`);
                   }}
                   className="p-3 rounded border border-[#DCE2E8] bg-[#F8FAFC] space-y-2 text-xs"
                 >
@@ -988,9 +990,18 @@ export default function App() {
                   <input type="text" required placeholder="Sub-district / Location" value={newVillageForm.location} onChange={(e) => setNewVillageForm({ ...newVillageForm, location: e.target.value })} className="w-full p-1.5 border border-[#DCE2E8] rounded bg-white" />
                   <input type="text" required placeholder="Water Source" value={newVillageForm.water_source} onChange={(e) => setNewVillageForm({ ...newVillageForm, water_source: e.target.value })} className="w-full p-1.5 border border-[#DCE2E8] rounded bg-white" />
                   <div className="grid grid-cols-3 gap-1.5">
-                    <input type="number" step="0.0001" placeholder="Lat" value={newVillageForm.lat} onChange={(e) => setNewVillageForm({ ...newVillageForm, lat: e.target.value })} className="p-1.5 border border-[#DCE2E8] rounded bg-white" />
-                    <input type="number" step="0.0001" placeholder="Lng" value={newVillageForm.lng} onChange={(e) => setNewVillageForm({ ...newVillageForm, lng: e.target.value })} className="p-1.5 border border-[#DCE2E8] rounded bg-white" />
-                    <input type="number" placeholder="Pop." value={newVillageForm.population} onChange={(e) => setNewVillageForm({ ...newVillageForm, population: e.target.value })} className="p-1.5 border border-[#DCE2E8] rounded bg-white" />
+                    <div>
+                      <label className="block text-[10px] font-semibold text-[#64748B] mb-0.5">Latitude</label>
+                      <input type="number" step="0.0001" required placeholder="e.g. 18.65" value={newVillageForm.lat} onChange={(e) => setNewVillageForm({ ...newVillageForm, lat: e.target.value })} className="w-full p-1.5 border border-[#DCE2E8] rounded bg-white" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-[#64748B] mb-0.5">Longitude</label>
+                      <input type="number" step="0.0001" required placeholder="e.g. 73.85" value={newVillageForm.lng} onChange={(e) => setNewVillageForm({ ...newVillageForm, lng: e.target.value })} className="w-full p-1.5 border border-[#DCE2E8] rounded bg-white" />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-[#64748B] mb-0.5">Population</label>
+                      <input type="number" required placeholder="e.g. 1200" value={newVillageForm.population} onChange={(e) => setNewVillageForm({ ...newVillageForm, population: e.target.value })} className="w-full p-1.5 border border-[#DCE2E8] rounded bg-white" />
+                    </div>
                   </div>
                   <button type="submit" className="w-full py-1.5 rounded bg-[#287A48] text-white font-semibold">Save Village</button>
                 </form>
@@ -1629,6 +1640,74 @@ export default function App() {
                       {isDispatchingAlert ? "Sending..." : `Send WhatsApp Demo Alert (${demoWhatsAppConfig.village_id})`}
                     </button>
                   )}
+                  <div className="border-t border-[#DCE2E8] pt-3 space-y-2">
+                    <div className="text-xs font-bold text-[#17365D]">Admin: Create / Assign User Role</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Username"
+                        value={adminUserForm.username}
+                        onChange={(e) => setAdminUserForm({ ...adminUserForm, username: e.target.value })}
+                        className="px-2 py-1.5 rounded border border-[#DCE2E8] text-xs"
+                      />
+                      <input
+                        type="password"
+                        placeholder="Password (new user)"
+                        value={adminUserForm.password}
+                        onChange={(e) => setAdminUserForm({ ...adminUserForm, password: e.target.value })}
+                        className="px-2 py-1.5 rounded border border-[#DCE2E8] text-xs"
+                      />
+                      <select
+                        value={adminUserForm.role}
+                        onChange={(e) => setAdminUserForm({ ...adminUserForm, role: e.target.value })}
+                        className="px-2 py-1.5 rounded border border-[#DCE2E8] text-xs bg-white"
+                      >
+                        <option value="citizen">Citizen</option>
+                        <option value="officer">Village Water Officer</option>
+                        <option value="supervisor">Supervisor</option>
+                        <option value="admin">Administrator</option>
+                      </select>
+                      <input
+                        type="text"
+                        placeholder="Villages (e.g. VIL-001,VIL-002)"
+                        value={adminUserForm.assigned_villages}
+                        onChange={(e) => setAdminUserForm({ ...adminUserForm, assigned_villages: e.target.value })}
+                        className="px-2 py-1.5 rounded border border-[#DCE2E8] text-xs"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setAdminUserMsg("");
+                        const uname = adminUserForm.username.trim();
+                        if (!uname) { setAdminUserMsg("Username required."); return; }
+                        if (adminUserForm.password) {
+                          const sRes = await fetch(`${API_BASE}/api/auth/signup`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ username: uname, password: adminUserForm.password }),
+                          });
+                          if (!sRes.ok && sRes.status !== 409) {
+                            const sErr = await sRes.json().catch(() => ({}));
+                            setAdminUserMsg(sErr.detail || "Signup failed (password min 6+ chars).");
+                            return;
+                          }
+                        }
+                        const villagesList = adminUserForm.assigned_villages.split(",").map((s) => s.trim()).filter(Boolean);
+                        const res = await fetch(`${API_BASE}/api/auth/users/${encodeURIComponent(uname)}/role`, {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+                          body: JSON.stringify({ role: adminUserForm.role, assigned_villages: villagesList }),
+                        });
+                        const data = await res.json();
+                        setAdminUserMsg(res.ok ? `Saved ${uname} as ${adminUserForm.role}.` : (data.detail || "Failed."));
+                      }}
+                      className="w-full py-1.5 rounded bg-[#2563A6] hover:bg-[#17365D] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Create / Assign Role
+                    </button>
+                    {adminUserMsg && <div className="text-[11px] text-[#17365D] font-semibold">{adminUserMsg}</div>}
+                  </div>
                 </div>
               )}
 
