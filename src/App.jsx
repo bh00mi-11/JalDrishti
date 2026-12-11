@@ -164,7 +164,38 @@ const INITIAL_VILLAGES = [
       { day: "+1", tds: 221 }, { day: "+2", tds: 222 }, { day: "+3", tds: 223 }
     ],
     lastUpdated: "Synthetic Demo"
-  }
+  },
+  ...[
+    ["VIL-006", "Baramati - Canal Intake", "Baramati Sub-district", 18.1514, 74.5772, 4100, "Canal", 480, 7.6, 2.4, "SAFE", "Normal Baseline", 0.05],
+    ["VIL-007", "Indapur - Borewell 4", "Indapur Sub-district", 18.1136, 75.0252, 1950, "Borewell", 890, 8.3, 4.8, "CAUTION", "Gradual Drift", 0.58],
+    ["VIL-008", "Daund - River Pump", "Daund Sub-district", 18.4650, 74.5790, 2700, "Bhima River", 1320, 9.0, 12.1, "UNSAFE", "Sudden Spike", 0.89],
+    ["VIL-009", "Purandar - Dug Well", "Purandar Sub-district", 18.2820, 74.0270, 1600, "Dug Well", 390, 7.3, 1.5, "SAFE", "Normal Baseline", 0.03],
+    ["VIL-010", "Bhor - Tank Supply", "Bhor Sub-district", 18.1490, 73.8430, 1180, "Overhead Tank", 295, 7.1, 1.1, "SAFE", "Normal Baseline", 0.02],
+    ["VIL-011", "Velhe - Spring Source", "Velhe Sub-district", 18.2990, 73.6350, 840, "Hill Spring", 185, 6.9, 0.9, "SAFE", "Normal Baseline", 0.01],
+    ["VIL-012", "Maval - Hand Pump 5", "Maval Sub-district", 18.7580, 73.5410, 2100, "Hand Pump", 720, 8.1, 5.9, "CAUTION", "Gradual Drift", 0.61],
+    ["VIL-013", "Ambegaon - Well 2", "Ambegaon Sub-district", 19.0410, 73.8350, 1750, "Community Well", 440, 7.4, 2.0, "SAFE", "Normal Baseline", 0.04],
+    ["VIL-014", "Saswad - Borewell 2", "Purandar Sub-district", 18.3440, 74.0310, 2300, "Borewell", 1190, 8.8, 9.4, "UNSAFE", "Sudden Spike", 0.86],
+    ["VIL-015", "Talegaon - Lake Intake", "Maval Sub-district", 18.7370, 73.6750, 3400, "Lake Intake", 560, 7.9, 4.1, "CAUTION", "Slow Drift", 0.44],
+    ["VIL-016", "Chakan - Industrial Edge", "Khed Sub-district", 18.7606, 73.8636, 4800, "Borewell", 1450, 9.3, 15.6, "UNSAFE", "Sudden Spike", 0.93],
+    ["VIL-017", "Lonavala - Filter Plant", "Maval Sub-district", 18.7557, 73.4091, 2900, "Filtered Supply", 210, 7.0, 0.7, "SAFE", "Normal Baseline", 0.02],
+    ["VIL-018", "Jejuri - Temple Well", "Purandar Sub-district", 18.2738, 74.1605, 1900, "Open Well", 640, 8.0, 3.8, "CAUTION", "Gradual Drift", 0.52],
+    ["VIL-019", "Narayangaon - Pump 3", "Junnar Sub-district", 19.1200, 73.9720, 2600, "Hand Pump", 355, 7.2, 1.4, "SAFE", "Normal Baseline", 0.03],
+    ["VIL-020", "Manchar - Borewell 6", "Ambegaon Sub-district", 19.0040, 73.9430, 3150, "Borewell", 1080, 5.7, 11.2, "UNSAFE", "Sudden Spike", 0.88]
+  ].map(([id, name, location, lat, lng, population, waterSource, tds, ph, turbidity, status, anomalyType, anomalyScore]) => ({
+    id, name: `${name} (Synthetic Demo)`, location, coords: { lat, lng }, population, waterSource,
+    tds, ph, turbidity, tdsUnit: "ppm", tdsStatus: "SYNTHETIC_DEMO", turbidityUnit: "NTU",
+    turbidityStatus: "SYNTHETIC_DEMO", phSource: "Synthetic Demo Value", dataSource: "Synthetic Demo",
+    status, anomalyType, anomalyScore,
+    daysToUnsafe: status === "UNSAFE" ? "0 Days (Simulated)" : status === "CAUTION" ? "4.0 Days (Simulated)" : "14+ Days (Stable)",
+    shap: [
+      { param: "TDS", pct: 45, impact: `${tds} ppm`, direction: tds > 500 ? "negative" : "positive" },
+      { param: "Turbidity", pct: 35, impact: `${turbidity} NTU`, direction: turbidity > 5 ? "negative" : "positive" },
+      { param: "pH", pct: 20, impact: `${ph} pH`, direction: (ph < 6.5 || ph > 8.5) ? "negative" : "positive" }
+    ],
+    history: [{ day: "T-2", tds: Math.max(100, tds - 40) }, { day: "T-1", tds: Math.max(100, tds - 20) }, { day: "T-0", tds }],
+    forecast: [{ day: "+1", tds: tds + 15 }, { day: "+2", tds: tds + 30 }, { day: "+3", tds: tds + 45 }],
+    lastUpdated: "Synthetic Demo"
+  }))
 ];
 
 function formatIST(isoStr) {
@@ -203,6 +234,10 @@ export default function App() {
   const [currentLang, setCurrentLang] = useState("en");
 
   const [backendOnline, setBackendOnline] = useState(false);
+  const [apiWarning, setApiWarning] = useState(null);
+  const [sensorStale, setSensorStale] = useState(true);
+  const [villageSearch, setVillageSearch] = useState("");
+  const [villagePage, setVillagePage] = useState(1);
   const [historicalReadings, setHistoricalReadings] = useState([]);
   const [manualPhList, setManualPhList] = useState([]);
   const [phFilter, setPhFilter] = useState("ALL");
@@ -248,8 +283,10 @@ export default function App() {
       try {
         const hRes = await fetch(`${API_BASE}/api/health`);
         setBackendOnline(hRes.ok);
+        if (hRes.ok) setApiWarning(null);
       } catch {
         setBackendOnline(false);
+        setApiWarning("Backend unreachable — displaying last cached readings.");
       }
 
       try {
@@ -257,6 +294,9 @@ export default function App() {
         if (latestRes.ok) {
           const data = await latestRes.json();
           const istTime = formatIST(data.timestamp);
+          const rawTs = (data.timestamp && (data.timestamp.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(data.timestamp))) ? data.timestamp : `${data.timestamp}Z`;
+          const ageSec = data.timestamp ? (Date.now() - new Date(rawTs).getTime()) / 1000 : 9999;
+          setSensorStale(ageSec > 30);
           const tUnit = data.turbidity_unit === "NTU" ? "NTU" : "V (uncalibrated optical reading)";
           setVillages(prev => prev.map(v => {
             if (v.id !== "VIL-001") return v;
@@ -316,15 +356,15 @@ export default function App() {
           if (dbVillages.length > 0) {
             setVillages(prev => {
               const existingIds = new Set(prev.map(v => v.id));
-              const mapped = dbVillages
+                  const mapped = dbVillages
                 .filter(dv => !existingIds.has(dv.id))
                 .map(dv => ({
                   ...dv,
-                  tds: 0, ph: 7.00, turbidity: 0, tdsUnit: "ppm", tdsStatus: "AWAITING_DATA",
-                  turbidityUnit: "V (uncalibrated optical reading)", turbidityStatus: "AWAITING_DATA",
-                  phSource: "Manual (not paired with sensors)", dataSource: "Registered Village (MongoDB)",
-                  status: "SAFE", anomalyType: "Awaiting Readings", anomalyScore: null,
-                  daysToUnsafe: "Awaiting Data", shap: [], history: [], forecast: [], lastUpdated: "Registered"
+                  tds: null, ph: null, turbidity: null, tdsUnit: "ppm", tdsStatus: "AWAITING_SENSOR",
+                  turbidityUnit: "V (uncalibrated optical reading)", turbidityStatus: "AWAITING_SENSOR",
+                  phSource: "Manual (not paired with sensors)", dataSource: "PHYSICAL (Registered)",
+                  status: "Awaiting Sensor Connection", anomalyType: "Awaiting Readings", anomalyScore: null,
+                  daysToUnsafe: "Awaiting Data", shap: [], history: [], forecast: [], lastUpdated: "Awaiting Sensor Connection"
                 }));
               return mapped.length > 0 ? [...prev, ...mapped] : prev;
             });
@@ -733,6 +773,11 @@ export default function App() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 space-y-6">
+        {apiWarning && (
+          <div className="p-2.5 rounded border border-[#FDE68A] bg-[#FFFBEB] text-[#B7791F] text-xs font-semibold">
+            {apiWarning}
+          </div>
+        )}
         {currentTab === "overview" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-4 portal-card p-5 space-y-3">
@@ -791,35 +836,66 @@ export default function App() {
                   <button type="submit" className="w-full py-1.5 rounded bg-[#287A48] text-white font-semibold">Save Village</button>
                 </form>
               )}
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  placeholder="Search village or sub-district..."
+                  value={villageSearch}
+                  onChange={(e) => { setVillageSearch(e.target.value); setVillagePage(1); }}
+                  className="w-full p-2 text-xs border border-[#DCE2E8] rounded bg-[#F8FAFC]"
+                />
+              </div>
               <div className="space-y-2.5">
-                {villages.filter(v => appMode === "physical" ? (v.id === "VIL-001" || v.dataSource === "Registered Village (MongoDB)") : v.id !== "VIL-001").map(v => {
-                  const dotColor = v.status === "SAFE" ? "bg-[#287A48]" : v.status === "CAUTION" ? "bg-[#B7791F]" : v.status === "UNSAFE" ? "bg-[#B42318]" : "bg-[#64748B]";
+                {(() => {
+                  const filtered = villages.filter(v => {
+                    const modeMatch = appMode === "physical" ? (v.id === "VIL-001" || v.dataSource === "PHYSICAL (Registered)") : (v.dataSource === "Synthetic Demo");
+                    const q = villageSearch.trim().toLowerCase();
+                    const qMatch = !q || v.name.toLowerCase().includes(q) || v.location.toLowerCase().includes(q);
+                    return modeMatch && qMatch;
+                  });
+                  const pageSize = 6;
+                  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+                  const paged = filtered.slice((villagePage - 1) * pageSize, villagePage * pageSize);
                   return (
-                    <button
-                      key={v.id}
-                      onClick={() => setSelectedVillageId(v.id)}
-                      className={`w-full text-left p-3.5 rounded border text-sm transition cursor-pointer ${
-                        v.id === selectedVillageId
-                          ? "border-[#17365D] bg-[#EFF6FF] shadow-sm"
-                          : "border-[#DCE2E8] bg-white hover:bg-[#F8FAFC] hover:border-[#2563A6]"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between font-bold text-[#202B38]">
-                        <span className="flex items-center gap-2">
-                          <span className={`w-2.5 h-2.5 rounded-full ${dotColor}`}></span>
-                          {v.name}
-                        </span>
-                        <span className={`px-2.5 py-0.5 rounded text-xs font-semibold ${statusPillClass(v.status)}`}>
-                          {v.status}
-                        </span>
-                      </div>
-                      <div className="text-xs text-[#64748B] mt-1.5 flex justify-between">
-                        <span>{v.location}</span>
-                        <span className="font-medium">{v.dataSource}</span>
-                      </div>
-                    </button>
+                    <>
+                      {paged.map(v => {
+                        const dotColor = v.status === "SAFE" ? "bg-[#287A48]" : v.status === "CAUTION" ? "bg-[#B7791F]" : v.status === "UNSAFE" ? "bg-[#B42318]" : "bg-[#64748B]";
+                        return (
+                          <button
+                            key={v.id}
+                            onClick={() => setSelectedVillageId(v.id)}
+                            className={`w-full text-left p-3.5 rounded border text-sm transition cursor-pointer ${
+                              v.id === selectedVillageId
+                                ? "border-[#17365D] bg-[#EFF6FF] shadow-sm"
+                                : "border-[#DCE2E8] bg-white hover:bg-[#F8FAFC] hover:border-[#2563A6]"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between font-bold text-[#202B38]">
+                              <span className="flex items-center gap-2">
+                                <span className={`w-2.5 h-2.5 rounded-full ${dotColor}`}></span>
+                                {v.name}
+                              </span>
+                              <span className={`px-2.5 py-0.5 rounded text-xs font-semibold ${statusPillClass(v.status)}`}>
+                                {v.status}
+                              </span>
+                            </div>
+                            <div className="text-xs text-[#64748B] mt-1.5 flex justify-between">
+                              <span>{v.location}</span>
+                              <span className="font-medium">{v.dataSource}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {totalPages > 1 && (
+                        <div className="flex items-center justify-between pt-2 text-xs text-[#64748B]">
+                          <button disabled={villagePage <= 1} onClick={() => setVillagePage(p => p - 1)} className="px-2 py-1 border border-[#DCE2E8] rounded disabled:opacity-40">Prev</button>
+                          <span>Page {villagePage} / {totalPages} ({filtered.length} nodes)</span>
+                          <button disabled={villagePage >= totalPages} onClick={() => setVillagePage(p => p + 1)} className="px-2 py-1 border border-[#DCE2E8] rounded disabled:opacity-40">Next</button>
+                        </div>
+                      )}
+                    </>
                   );
-                })}
+                })()}
               </div>
             </div>
 
@@ -829,7 +905,10 @@ export default function App() {
                   <div>
                     <h2 className="text-lg font-bold text-[#17365D]">{selectedVillage.name}</h2>
                     <p className="text-sm text-[#64748B]">
-                      {selectedVillage.location} | Source: {selectedVillage.waterSource} | Updated: {selectedVillage.lastUpdated}
+                      {selectedVillage.location} | Source: {selectedVillage.waterSource} |{" "}
+                      {selectedVillage.id === "VIL-001"
+                        ? (sensorStale ? `Sensor Offline / Last Recorded: ${selectedVillage.lastUpdated}` : `Live: ${selectedVillage.lastUpdated}`)
+                        : `Updated: ${selectedVillage.lastUpdated}`}
                     </p>
                   </div>
                   <span className={`px-3.5 py-1.5 rounded text-sm font-bold ${statusPillClass(selectedVillage.status)}`}>

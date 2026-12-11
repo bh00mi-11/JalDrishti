@@ -79,6 +79,18 @@ async def dispatch_alert(
     reason = request.verification_reason or f"Water quality status: {request.status} (TDS={request.tds} ppm, pH={request.ph})"
     required_action = "Inspect source, collect check sample, and submit corrective action report."
 
+    # Alert deduplication: prevent multiple active alerts for same village & reason
+    existing_active = await database["alerts"].find_one({
+        "village": request.village,
+        "anomaly_reason": reason,
+        "status": {"$in": ["Pending", "Acknowledged", "In Progress", "Pending Verification"]},
+    })
+    if existing_active:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Active alert {existing_active.get('alert_code')} already exists for {request.village} ({existing_active.get('status')})."
+        )
+
     message_body = (
         f"JalDrishti Alert [{alert_code}]\n"
         f"Location: {request.village}\n"
@@ -143,13 +155,13 @@ async def twilio_webhook(request: Request, database=Depends(get_database)):
 
     if "application/x-www-form-urlencoded" in content_type or "multipart/form-data" in content_type:
         form_data = await request.form()
-        # Validate Twilio signature if auth token is configured and signature header is present
+        # Require valid Twilio signature for public form requests unless controlled local test mode is enabled
         sig = request.headers.get("X-Twilio-Signature")
         auth_token = os.getenv("TWILIO_AUTH_TOKEN")
-        if sig and auth_token:
-            validator = RequestValidator(auth_token)
-            if not validator.validate(str(request.url), dict(form_data), sig):
-                raise HTTPException(status_code=403, detail="Invalid Twilio webhook signature.")
+        allow_local = os.getenv("ALLOW_LOCAL_WEBHOOK_TEST", "false").lower() == "true"
+        if auth_token and not allow_local:
+            if not sig or not RequestValidator(auth_token).validate(str(request.url), dict(form_data), sig):
+                raise HTTPException(status_code=403, detail="Invalid or missing Twilio webhook signature.")
         body_text = str(form_data.get("Body", "")).strip()
         sender_number = str(form_data.get("From", "")).strip()
         msg_sid_in = str(form_data.get("MessageSid", "")).strip()

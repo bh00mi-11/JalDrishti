@@ -10,6 +10,7 @@ class VillageCreate(BaseModel):
     name: str = Field(..., min_length=2)
     location: str = Field(..., min_length=2)
     water_source: str = Field(..., min_length=2)
+    responsible_officer: str = Field("Village Water Officer", min_length=2)
     lat: float = Field(18.5204)
     lng: float = Field(73.8567)
     population: int = Field(1000, ge=1)
@@ -37,11 +38,17 @@ async def create_village(
 
     count = await db["villages"].count_documents({})
     village_id = f"VIL-{100 + count + 1}"
+    node_id = f"NODE-{100 + count + 1}"
+    if await db["villages"].find_one({"$or": [{"id": village_id}, {"node_id": node_id}, {"name": payload.name}]}):
+        raise HTTPException(status_code=409, detail="Village with this name or ID already exists.")
     doc = {
         "id": village_id,
+        "node_id": node_id,
+        "data_source": "PHYSICAL",
         "name": payload.name,
         "location": payload.location,
         "waterSource": payload.water_source,
+        "responsible_officer": payload.responsible_officer,
         "coords": {"lat": payload.lat, "lng": payload.lng},
         "population": payload.population,
         "created_by_role": role,

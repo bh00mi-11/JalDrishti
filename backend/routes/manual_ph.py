@@ -21,6 +21,7 @@ class ManualPhCreate(BaseModel):
     trial: int = Field(1, ge=1)
     ph_value: float = Field(..., ge=0.0, le=14.0)
     location: str = Field(..., description="Monitoring location")
+    node_id: Optional[str] = Field(None, description="Optional monitoring node ID (e.g. VIL-001)")
     method: str = "handheld digital pH meter"
     calibration_status: str = "not performed"
     notes: Optional[str] = None
