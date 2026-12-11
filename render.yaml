@@ -3,14 +3,14 @@ services:
     name: jaldrishti
     runtime: python
     plan: free
-    buildCommand: npm install && npm run build && pip install -r backend/requirements.txt
+    buildCommand: rm -rf node_modules package-lock.json && npm install --include=optional && npm run build && pip install -r backend/requirements.txt
     startCommand: cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.8"
       - key: NODE_VERSION
-        value: "20.18.0"
+        value: "22.14.0"
       - key: DATABASE_NAME
         value: water_quality_db
       - key: ENABLE_DEMO_ACCOUNTS
