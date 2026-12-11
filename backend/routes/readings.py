@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import Response
-from typing import List
+from typing import List, Optional
 from database import get_database
 from schemas import SensorReadingCreate, SensorReadingResponse
 from datetime import datetime, timezone, timedelta
@@ -20,6 +20,15 @@ router = APIRouter()
 async def create_reading(reading: SensorReadingCreate, db=Depends(get_database)):
     reading_dict = reading.dict()
     reading_dict["timestamp"] = datetime.now(timezone.utc)
+
+    # Validate device/village association; preserve VIL-001 backward compatibility
+    if reading.node_id:
+        reg = await db["villages"].find_one({"node_id": reading.node_id})
+        if not reg:
+            raise HTTPException(status_code=404, detail=f"Unregistered node_id: {reading.node_id}")
+        reading_dict["village_id"] = reg["id"]
+    elif not reading.village_id:
+        reading_dict["village_id"] = "VIL-001"
     
     result = await db["sensor_readings"].insert_one(reading_dict)
     
@@ -32,9 +41,14 @@ async def create_reading(reading: SensorReadingCreate, db=Depends(get_database))
     return created_reading
 
 @router.get("/", response_model=List[SensorReadingResponse])
-async def get_readings(limit: int = 100, db=Depends(get_database)):
+async def get_readings(limit: int = 100, village_id: Optional[str] = None, node_id: Optional[str] = None, db=Depends(get_database)):
     readings = []
-    cursor = db["sensor_readings"].find().sort("timestamp", -1).limit(limit)
+    query = {}
+    if node_id:
+        query["node_id"] = node_id
+    elif village_id:
+        query = {"$or": [{"village_id": village_id}, {"village_id": {"$exists": False}}]} if village_id == "VIL-001" else {"village_id": village_id}
+    cursor = db["sensor_readings"].find(query).sort("timestamp", -1).limit(limit)
     async for document in cursor:
         document["id"] = str(document["_id"])
         if isinstance(document.get("timestamp"), datetime):
@@ -43,8 +57,13 @@ async def get_readings(limit: int = 100, db=Depends(get_database)):
     return readings
 
 @router.get("/latest", response_model=SensorReadingResponse)
-async def get_latest_reading(db=Depends(get_database)):
-    document = await db["sensor_readings"].find_one(sort=[("timestamp", -1)])
+async def get_latest_reading(village_id: Optional[str] = None, node_id: Optional[str] = None, db=Depends(get_database)):
+    query = {}
+    if node_id:
+        query["node_id"] = node_id
+    elif village_id:
+        query = {"$or": [{"village_id": village_id}, {"village_id": {"$exists": False}}]} if village_id == "VIL-001" else {"village_id": village_id}
+    document = await db["sensor_readings"].find_one(query, sort=[("timestamp", -1)])
     if document:
         document["id"] = str(document["_id"])
         if isinstance(document.get("timestamp"), datetime):

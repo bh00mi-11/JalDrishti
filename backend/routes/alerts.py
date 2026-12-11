@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends, Request, Header
 from pydantic import BaseModel
 from typing import Optional
+import asyncio
 import os
 from datetime import datetime, timezone, timedelta
 from twilio.rest import Client
@@ -54,6 +55,8 @@ class VerifyResolutionRequest(BaseModel):
     approve: bool
     supervisor_remarks: Optional[str] = None
 
+_alert_dispatch_lock = asyncio.Lock()
+
 # ----------------- 1) Dispatch & Save Alert -----------------
 @router.post("/dispatch")
 async def dispatch_alert(
@@ -79,17 +82,19 @@ async def dispatch_alert(
     reason = request.verification_reason or f"Water quality status: {request.status} (TDS={request.tds} ppm, pH={request.ph})"
     required_action = "Inspect source, collect check sample, and submit corrective action report."
 
-    # Alert deduplication: prevent multiple active alerts for same village & reason
-    existing_active = await database["alerts"].find_one({
-        "village": request.village,
-        "anomaly_reason": reason,
-        "status": {"$in": ["Pending", "Acknowledged", "In Progress", "Pending Verification"]},
-    })
-    if existing_active:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Active alert {existing_active.get('alert_code')} already exists for {request.village} ({existing_active.get('status')})."
-        )
+    async with _alert_dispatch_lock:
+        existing_active = await database["alerts"].find_one({
+            "village": request.village,
+            "anomaly_reason": reason,
+            "status": {"$in": ["Pending", "Acknowledged", "In Progress", "Pending Verification"]},
+        })
+        if existing_active:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Active alert {existing_active.get('alert_code')} already exists for {request.village} ({existing_active.get('status')})."
+            )
+        count = await database["alerts"].count_documents({})
+        alert_code = f"JD-{count + 1:03d}"
 
     message_body = (
         f"JalDrishti Alert [{alert_code}]\n"

@@ -332,12 +332,12 @@ export default function App() {
               const scrData = await scrRes.json();
               setPartialScreening(scrData);
               const mappedStatus = scrData.screening_status === "Exceeds reference limits"
-                ? "UNSAFE"
+                ? "Preliminary: Outside Reference Limits"
                 : scrData.screening_status === "Caution"
-                ? "CAUTION"
+                ? "Preliminary: Within Reference Limits"
                 : scrData.screening_status === "Within reference limits"
-                ? "SAFE"
-                : "SAFE";
+                ? "Preliminary: Within Reference Limits"
+                : "Insufficient Valid Measurements";
               setVillages(prev => prev.map(v => v.id === "VIL-001" ? { ...v, status: mappedStatus } : v));
             }
           } catch {}
@@ -406,7 +406,7 @@ export default function App() {
     if (currentTab !== "trends" || !chartCanvasRef.current || typeof Chart === "undefined") return;
     const ctx = chartCanvasRef.current;
 
-    if (appMode === "physical" && selectedVillage.id === "VIL-001") {
+    if (appMode === "physical") {
       const validLive = [...historicalReadings]
         .filter(r => r.tds !== undefined && r.tds !== null && !["ZERO_FLOOR_OR_IN_AIR", "OUT_OF_RANGE"].includes(r.tds_status))
         .reverse();
@@ -1176,11 +1176,14 @@ export default function App() {
         )}
 
         {currentTab === "trends" && (
-          appMode === "physical" && selectedVillage.id === "VIL-001" ? (() => {
+          appMode === "physical" ? (() => {
             const validLive = [...historicalReadings]
               .filter(r => r.tds !== undefined && r.tds !== null && !["ZERO_FLOOR_OR_IN_AIR", "OUT_OF_RANGE"].includes(r.tds_status))
               .reverse();
             const calibratedCount = validLive.filter(r => r.tds_status === "CALIBRATED").length;
+            const spanHours = validLive.length >= 2
+              ? (new Date(validLive[validLive.length - 1].timestamp).getTime() - new Date(validLive[0].timestamp).getTime()) / 3600000
+              : 0;
             const latest = validLive.length > 0 ? Number(validLive[validLive.length - 1].tds) : null;
             const prev = validLive.length > 1 ? Number(validLive[validLive.length - 2].tds) : null;
             const delta = (latest !== null && prev !== null) ? (latest - prev) : null;
@@ -1197,7 +1200,7 @@ export default function App() {
                       Preliminary Live Trend ({selectedVillage.name})
                     </h2>
                     <span className="text-xs font-semibold text-[#64748B]">
-                      Collected {calibratedCount}/14 calibrated readings needed for full 24h/7d forecast.
+                      Calibrated: {calibratedCount}/14 | Span: {spanHours.toFixed(1)}/24.0 h needed for full forecast
                     </span>
                   </div>
                   {validLive.length === 0 ? (

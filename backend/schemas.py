@@ -13,6 +13,8 @@ class SensorReadingBase(BaseModel):
     firmware_version: Optional[str] = None
     raw_tds_mv: Optional[int] = None
     raw_turbidity_adc: Optional[float] = None
+    village_id: Optional[str] = None
+    node_id: Optional[str] = None
 
 class SensorReadingCreate(SensorReadingBase):
     pass
