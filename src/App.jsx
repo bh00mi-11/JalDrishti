@@ -689,7 +689,7 @@ export default function App() {
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
-          village: demoWhatsAppConfig.village_id,
+          village: selectedVillage.dataSource === "SIMULATED" ? selectedVillage.id : demoWhatsAppConfig.village_id,
           demo_deadline_seconds: 60,
         }),
       });
@@ -1687,7 +1687,7 @@ export default function App() {
                       disabled={isDispatchingAlert}
                       className="w-full py-2 rounded border border-[#17365D] text-[#17365D] hover:bg-[#F5F7FA] text-xs font-semibold disabled:opacity-50 cursor-pointer"
                     >
-                      {isDispatchingAlert ? "Sending..." : `Send WhatsApp Demo Alert (${demoWhatsAppConfig.village_id})`}
+                      {isDispatchingAlert ? "Sending..." : `Send WhatsApp Demo Alert (${selectedVillage.dataSource === "SIMULATED" ? selectedVillage.id : demoWhatsAppConfig.village_id})`}
                     </button>
                   )}
                   <div className="border-t border-[#DCE2E8] pt-3 space-y-2">

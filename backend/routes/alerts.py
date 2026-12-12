@@ -227,13 +227,6 @@ async def trigger_demo_whatsapp_alert(
             detail="WhatsApp demonstration mode is disabled. Set ENABLE_WHATSAPP_DEMO_MODE=true.",
         )
 
-    designated_village = os.getenv("DEMO_SYNTHETIC_VILLAGE_ID", "VIL-002")
-    if request.village != designated_village:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Demo WhatsApp alerts are restricted to the designated synthetic village ({designated_village}).",
-        )
-
     if not _is_simulated_village(request.village):
         raise HTTPException(
             status_code=400,
