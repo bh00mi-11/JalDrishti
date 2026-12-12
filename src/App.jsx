@@ -923,7 +923,11 @@ export default function App() {
 
             <select
               value={currentLang}
-              onChange={(e) => setCurrentLang(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setCurrentLang(v);
+                setVoiceLang(v === "hi" ? "hi-IN" : v === "mr" ? "mr-IN" : "en-IN");
+              }}
               className="bg-[#2563A6] text-white px-2.5 py-1 rounded border border-blue-400/40 font-semibold"
             >
               <option value="en">English</option>
