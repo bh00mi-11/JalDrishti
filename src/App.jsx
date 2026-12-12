@@ -1,6 +1,36 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { translations } from './translations';
 
+const UI_TEXT = {
+  "en-IN": {
+    overview: "Overview & Monitoring",
+    historical: "Historical Readings",
+    trends: "Risk & Anomaly Analysis",
+    vision: "Visual Verification",
+    spatial: "Village Map & Clusters",
+    whatsapp: "Alerts & Notifications",
+    voice: "Voice Assistant",
+  },
+  "hi-IN": {
+    overview: "अवलोकन एवं निगरानी",
+    historical: "ऐतिहासिक रीडिंग",
+    trends: "जोखिम और विसंगति विश्लेषण",
+    vision: "दृश्य सत्यापन",
+    spatial: "गाँव मानचित्र एवं क्लस्टर",
+    whatsapp: "अलर्ट एवं सूचनाएँ",
+    voice: "वॉइस सहायक",
+  },
+  "mr-IN": {
+    overview: "आढावा आणि देखरेख",
+    historical: "ऐतिहासिक नोंदी",
+    trends: "धोका आणि विसंगती विश्लेषण",
+    vision: "दृश्य पडताळणी",
+    spatial: "गाव नकाशा आणि क्लस्टर",
+    whatsapp: "सतर्कता आणि सूचना",
+    voice: "व्हॉइस सहाय्यक",
+  },
+};
+
 const API_BASE = import.meta.env.VITE_API_BASE ?? (import.meta.env.DEV ? "http://localhost:8000" : "");
 
 const INITIAL_VILLAGES = [
@@ -913,13 +943,13 @@ export default function App() {
         <nav className="bg-[#122B4A] border-t border-white/10">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-6 overflow-x-auto text-xs">
             {[
-              ["overview", "Overview & Monitoring"],
-              ["historical", "Historical Readings"],
-              ["trends", "Risk & Anomaly Analysis"],
-              ["vision", "Visual Verification"],
-              ["spatial", "Village Map & Clusters"],
-              ["whatsapp", "Alerts & Notifications"],
-              ["voice", "Voice Assistant"]
+              ["overview", (UI_TEXT[voiceLang] || UI_TEXT["en-IN"]).overview],
+              ["historical", (UI_TEXT[voiceLang] || UI_TEXT["en-IN"]).historical],
+              ["trends", (UI_TEXT[voiceLang] || UI_TEXT["en-IN"]).trends],
+              ["vision", (UI_TEXT[voiceLang] || UI_TEXT["en-IN"]).vision],
+              ["spatial", (UI_TEXT[voiceLang] || UI_TEXT["en-IN"]).spatial],
+              ["whatsapp", (UI_TEXT[voiceLang] || UI_TEXT["en-IN"]).whatsapp],
+              ["voice", (UI_TEXT[voiceLang] || UI_TEXT["en-IN"]).voice]
             ].map(([id, label]) => (
               <button
                 key={id}
